@@ -46,6 +46,30 @@ impl Probe {
             a.current().page.is_some() && !a.current().loading && a.current().title == title
         };
         match self.phase {
+            250 if ready("Results ready") && a.tabs.len() == 1 => {
+                self.ticket = a.current().ticket;
+                self.click_fixture(a, 251, "User-initiated target=_blank from Focus");
+            }
+            251 if a.toast.as_ref().is_some_and(|(s, _)| s.contains("blocked")) => {
+                self.end(a, "FAIL link was blocked while in Focus");
+            }
+            251 if ready("Second local page") && a.current().opener == Some(self.ticket) => {
+                if a.current().page.as_ref().unwrap().pid != a.tabs[0].page.as_ref().unwrap().pid {
+                    self.end(a, "FAIL link escaped the game profile");
+                    return;
+                }
+                event(Action::CloseCurrent);
+                self.advance(
+                    252,
+                    "Opened link in the same game profile, return to parent",
+                );
+            }
+            252 if ready("Results ready")
+                && a.tabs.len() == 1
+                && a.current().ticket == self.ticket =>
+            {
+                self.end(a, "PASS");
+            }
             220 => {
                 event(Action::Go(format!("{}opener", self.server)));
                 self.advance(221, "Starting window.open and form fixtures");
@@ -122,7 +146,8 @@ impl Probe {
                     self.advance(999, "PASS");
                     event(Action::CloseCurrent);
                 } else {
-                    self.end(a, "PASS");
+                    Self::key(a, VK_F10.0);
+                    self.advance(230, "Enter a resizable borderless window");
                 }
             }
             _ => {}

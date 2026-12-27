@@ -333,6 +333,10 @@ impl Page {
                 .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
     }
+    pub fn can_go_back(&self) -> bool {
+        let mut back = BOOL::default();
+        unsafe { self.core.CanGoBack(&mut back).is_ok() && back.as_bool() }
+    }
     pub fn back(&self) {
         unsafe {
             let _ = self.core.GoBack();

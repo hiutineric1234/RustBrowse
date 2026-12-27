@@ -13,9 +13,9 @@ impl App {
         {
             return;
         }
-        if self.player.is_some() || self.current().parked.is_some() {
-            self.notice("Play keeps one page open. Pop-up blocked.");
-            self.refresh();
+        // WebView2 has already verified the gesture. A visible game can
+        // follow a target=_blank link or open an authentication window too.
+        if self.resting() || self.current().parked.is_some() {
             return;
         }
         let Some(env) = self.env.as_ref() else {
@@ -42,7 +42,11 @@ impl App {
             return;
         };
         if self.prefs.mode == Mode::Lite
-            || self.player.is_some()
+            || (self.isolated
+                && (parent != self.sel
+                    || self.resting()
+                    || self.panel != Panel::Page
+                    || edit::modified(self.edit)))
             || self.tabs[parent].page.is_none()
             || self.tabs[parent].parked.is_some()
         {
@@ -73,6 +77,10 @@ impl App {
             ..Tab::home()
         });
         if parent == self.sel && self.panel == Panel::Page && !edit::modified(self.edit) {
+            // Only isolated windows keep the game controls on the new page.
+            if !self.isolated {
+                self.player = None;
+            }
             self.select(self.tabs.len() - 1);
         } else {
             // The user may have already switched to another tab or started typing.

@@ -11,7 +11,19 @@
 </form>
 <script>
 const button = document.querySelector('button');
-if (location.pathname === '/opener') {
+if (location.pathname === '/results') {
+  // A search result can be a regular link that opens a new browsing context.
+  // A programmatic popup from the same page still has to be blocked.
+  window.open('/unexpected');
+  const link = document.createElement('a');
+  link.href = '/another';
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'Open result';
+  link.style.cssText = 'position:fixed;inset:0';
+  button.replaceWith(link);
+  document.title = 'Results ready';
+} else if (location.pathname === '/opener') {
   // The host must block unrequested tabs without interfering with a later click.
   window.open('/unexpected');
   let child;

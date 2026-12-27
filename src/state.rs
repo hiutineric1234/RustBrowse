@@ -416,6 +416,14 @@ impl App {
             .collect()
     }
     fn session(&self) -> Session {
+        // Play keeps clicked links and sign-in flows in a transient stack.
+        // Its next launch should restore the original game alone.
+        if self.isolated {
+            return Session {
+                open: vec![Link::from_tab(&self.tabs[0])],
+                ..Session::default()
+            };
+        }
         Session {
             open: self.tabs.iter().map(Link::from_tab).collect(),
             active: self.sel,
@@ -677,7 +685,11 @@ impl App {
                     t.hidden = Some(Instant::now());
                 }
                 if let Some(p) = t.page.as_mut() {
-                    if let Some(player) = self.player.as_ref().filter(|_| index == self.sel) {
+                    if let Some(player) = self
+                        .player
+                        .as_ref()
+                        .filter(|_| self.isolated || index == self.sel)
+                    {
                         if player.mode != Profile::Pause {
                             p.resume();
                         }
@@ -945,6 +957,10 @@ impl App {
                 }
                 Action::Cycle(_) if !self.isolated && self.resting() => {
                     self.back_to_browser(false);
+                    return;
+                }
+                Action::CloseCurrent if self.isolated && self.sel != 0 => {
+                    self.close_tab(self.sel);
                     return;
                 }
                 Action::CloseCurrent if !self.isolated && self.home() => {
@@ -1362,7 +1378,11 @@ impl App {
             }
             Action::Back => {
                 if let Some(p) = &self.current().page {
-                    p.back();
+                    if self.isolated && self.sel != 0 && !p.can_go_back() {
+                        self.close_tab(self.sel);
+                    } else {
+                        p.back();
+                    }
                 }
             }
             Action::Forward => {

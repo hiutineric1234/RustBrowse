@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod popups;
+mod window_modes;
 // Windows reuses process IDs. Reserve a fresh folder atomically for every
 // probe, then allow only an explicit restart to use that same profile.
 pub fn test_folder(resume: Option<u64>, play: bool) -> Result<PathBuf, String> {
@@ -150,6 +151,7 @@ impl Probe {
                 }
                 let text = r#"<!doctype html><title>Sable local page</title><style>:root{color-scheme:dark}body{margin:8%;background:#0d1717;color:#cce5dc;font:18px system-ui}h1{color:#92dfbb}a{color:#a9bee9}</style><h1>Local test page</h1><p>Running offline in Sable.</p><a href="/another">Next page</a><br><br><input placeholder="Test input">"#;
                 let text = if buf.starts_with(b"GET /opener ")
+                    || buf.starts_with(b"GET /results ")
                     || buf.starts_with(b"GET /receiver ")
                     || (buf.starts_with(b"POST /receipt ")
                         && buf.ends_with(b"\r\n\r\ntest=hello+world"))
@@ -415,7 +417,8 @@ impl Probe {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
         match self.phase {
-            220..=229 => self.popup_probe(a),
+            220..=229 | 250..=259 => self.popup_probe(a),
+            230..=249 => self.window_modes(a),
             201 => {
                 event(Action::Go(self.server.clone()));
                 self.advance(202, "Starting Chromium");
@@ -1061,7 +1064,8 @@ impl Probe {
                 && Self::window(a) == self.normal
                 && a.current().ticket == self.ticket =>
             {
-                self.end(a, "PASS");
+                event(Action::Go(format!("{}results", self.server)));
+                self.advance(250, "Click a search result from the game window");
             }
             0 => {
                 use windows::Win32::UI::Controls::RichEdit::*;

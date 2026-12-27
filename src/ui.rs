@@ -1685,7 +1685,15 @@ impl App {
         let mode = self.player.as_ref().unwrap().mode;
         p.band(bx(0, 0, w + 2, 60), 0x191e2c, 0x060b10);
         p.fill(bx(0, 59, w + 2, 1), 0x2c3443);
-        if self.isolated {
+        if self.isolated && self.sel != 0 {
+            self.btn(
+                p,
+                bx(12, 11, 119, 38),
+                "Close link",
+                Action::CloseCurrent,
+                2,
+            );
+        } else if self.isolated {
             p.icon("game", 22, 30, 0xcbbdff);
             p.text(bx(40, 10, 99, 40), "Isolated Play", 15, true, fg, false);
         } else {

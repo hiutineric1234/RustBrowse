@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 pub struct Screen {
     previous: WINDOWPLACEMENT,
+    initial_bounds: RECT,
     style: isize,
     exit: HWND,
     shown: bool,
@@ -100,8 +101,9 @@ impl Screen {
                 None,
             )?;
             SetWindowLongPtrW(exit, GWLP_USERDATA, borderless as isize);
-            let result = Self {
+            let mut result = Self {
                 borderless,
+                initial_bounds: RECT::default(),
                 previous,
                 style,
                 exit,
@@ -113,10 +115,12 @@ impl Screen {
             };
             if borderless {
                 if IsZoomed(hwnd).as_bool() {
+                    // A maximized frame extends outside the work area. Keep the
+                    // whole usable screen while allowing the user to resize it.
                     let _ = ShowWindow(hwnd, SW_RESTORE);
-                }
-                if let Err(err) = GetWindowRect(hwnd, &mut rect) {
-                    result.leave(hwnd);
+                    rect = info.rcWork;
+                } else if let Err(err) = GetWindowRect(hwnd, &mut rect) {
+                    result.restore(hwnd, false);
                     return Err(err);
                 }
             }
@@ -140,17 +144,37 @@ impl Screen {
                 rect.bottom - rect.top,
                 SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
             ) {
-                result.leave(hwnd);
+                result.restore(hwnd, false);
                 return Err(e);
             }
+            result.initial_bounds = rect;
+            let _ = GetWindowRect(hwnd, &mut result.initial_bounds);
             Ok(result)
         }
     }
     pub fn leave(self, hwnd: HWND) {
+        // F10 is a normal resizable window. Applying the old WINDOWPLACEMENT
+        // would undo every move and resize the user made while the frame was off.
+        // Restore a previous maximize only if that rectangle was left alone.
+        let mut current = RECT::default();
+        let keep_bounds = self.borderless
+            && (self.style & WS_MAXIMIZE.0 as isize == 0
+                || (unsafe { GetWindowRect(hwnd, &mut current) }.is_ok()
+                    && current != self.initial_bounds));
+        self.restore(hwnd, keep_bounds);
+    }
+    fn restore(self, hwnd: HWND, keep_bounds: bool) {
         unsafe {
             let _ = DestroyWindow(self.exit);
-            SetWindowLongPtrW(hwnd, GWL_STYLE, self.style);
-            let _ = SetWindowPlacement(hwnd, &self.previous);
+            if keep_bounds {
+                let show_state = (WS_MAXIMIZE | WS_MINIMIZE).0 as isize;
+                let live = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                let style = (self.style & !show_state) | (live & show_state);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+            } else {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, self.style);
+                let _ = SetWindowPlacement(hwnd, &self.previous);
+            }
             let _ = SetWindowPos(
                 hwnd,
                 None,
