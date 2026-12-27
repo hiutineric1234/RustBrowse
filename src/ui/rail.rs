@@ -40,12 +40,18 @@ impl App {
         if w == 0 {
             return;
         }
-        let top = self.header();
+        self.draw_rail(p, w, self.header(), self.h);
+    }
+    pub(crate) fn draw_rail(&mut self, p: &mut Canvas, w: i32, top: i32, bottom: i32) {
         let narrow = w < 100;
         let base = if self.prefs.oled { 0x060a0c } else { 0x101b23 };
-        let ink = if self.private { 0xd1c1ff } else { MINT };
-        p.fill(bx(0, top, w, self.h - top + 2), base);
-        p.fill(bx(w - 1, top, 1, self.h - top + 2), STROKE);
+        let ink = if self.private {
+            0xd1c1ff
+        } else {
+            self.space_ink()
+        };
+        p.fill(bx(0, top, w, bottom - top + 2), base);
+        p.fill(bx(w - 1, top, 1, bottom - top + 2), STROKE);
         let r = bx(9, top + 12, w - 18, 37);
         let new = self.target(r, Action::New);
         p.glass(
@@ -153,7 +159,9 @@ impl App {
             }
             let t = &self.tabs[index];
             let (cx, cy) = (a.x + 20, a.cy());
-            if t.url.is_empty() {
+            if t.pinned {
+                p.icon("pin", cx, cy, ink);
+            } else if t.url.is_empty() {
                 p.logo(cx, cy, 8, bg, ink);
             } else if t.parked.is_some() {
                 p.icon("game", cx, cy, 0xcbbdff);
@@ -209,7 +217,13 @@ impl App {
                 }
             }
         }
-        let y = self.h - 52;
+        let y = bottom - 52;
+        let y = if self.private {
+            y
+        } else {
+            self.spaces_button(p, bx(9, y, w - 18, 38), narrow);
+            y - 46
+        };
         p.fill(bx(12, y - 9, w - 24, 1), STROKE);
         if narrow && n > slots {
             self.icon_button(

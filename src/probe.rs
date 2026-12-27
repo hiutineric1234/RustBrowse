@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod popups;
+mod spaces;
 mod window_modes;
 // Windows reuses process IDs. Reserve a fresh folder atomically for every
 // probe, then allow only an explicit restart to use that same profile.
@@ -310,7 +311,7 @@ impl Probe {
             let hwnd = a
                 .popup
                 .as_ref()
-                .filter(|_| a.panel.floating())
+                .filter(|_| a.panel.floating() || a.peek_rail)
                 .map(|v| v.hwnd)
                 .unwrap_or(a.hwnd);
             capture(hwnd, &self.folder.join(format!("{name}.bmp")));
@@ -419,6 +420,7 @@ impl Probe {
         match self.phase {
             220..=229 | 250..=259 => self.popup_probe(a),
             230..=249 | 2280 | 2380 => self.window_modes(a),
+            260..=289 => self.space_probe(a),
             201 => {
                 event(Action::Go(self.server.clone()));
                 self.advance(202, "Starting Chromium");

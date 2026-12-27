@@ -18,6 +18,8 @@ mod confirmation;
 mod extensions;
 mod home;
 mod navigation;
+mod organize;
+pub use organize::Organize;
 mod playback;
 
 pub const TOP: i32 = 48;
@@ -52,6 +54,9 @@ pub enum Panel {
     Install(String),
     RemoveExt(String),
     Groups(bool),
+    Spaces,
+    EditSpace(Option<u32>),
+    RemoveSpace(u32),
     CloseGroup(String),
     DeleteSaved(usize),
     Engines,
@@ -97,6 +102,7 @@ pub enum Action {
     EditSite(Option<usize>),
     MoveSite(usize, i32),
     SitePage(i32),
+    Organize(Organize),
     NewGroup,
     SaveGroup,
     ChooseExtension,
@@ -197,6 +203,7 @@ pub enum Event {
     Created(u64, Result<chromium::Page, String>),
     Exited(u32),
     PageFocus(u64),
+    RailPeek(bool),
     Title(u64, String),
     Loading(u64, u64),
     Loaded(u64, u64, bool),
@@ -216,6 +223,9 @@ pub struct Tab {
     // Unlike a view ticket, this identity survives unloading or changing engines.
     pub id: u64,
     pub group: String,
+    pub space: u32,
+    pub pinned: bool,
+    pub last_in_space: bool,
     pub engine_choice: Option<Engine>,
     servo_fallback: bool,
     pub ticket: u64,
@@ -270,10 +280,14 @@ pub struct App {
     adding_bitwarden: bool,
     pub vault: Option<chromium::Vault>,
     pub popup: Option<popup::Popup>,
+    pub peek_rail: bool,
     pub capture_key: Option<usize>,
     vault_ticket: u64,
     pub extension_selected: Option<String>,
     pub saved: Vec<Snapshot>,
+    pub spaces: Vec<session::Space>,
+    pub organizing_tab: Option<u64>,
+    pub pending_color: u8,
     pub previous: Session,
     pub tabs: Vec<Tab>,
     pub sel: usize,
@@ -326,7 +340,10 @@ impl App {
             .map(Tab::from_link)
             .collect();
         if tabs.is_empty() {
-            tabs.push(Tab::home());
+            tabs.push(Tab {
+                space: previous.spaces[0].id,
+                ..Tab::home()
+            });
         }
         if play {
             tabs.truncate(1);
@@ -383,10 +400,14 @@ impl App {
             adding_bitwarden: false,
             vault: None,
             popup: None,
+            peek_rail: false,
             capture_key: None,
             vault_ticket: 0,
             extension_selected: None,
             saved: previous.saved.clone(),
+            spaces: previous.spaces.clone(),
+            organizing_tab: None,
+            pending_color: 0,
             previous,
             tabs,
             sel,
@@ -421,19 +442,22 @@ impl App {
     pub fn groups(&self) -> Vec<String> {
         let mut groups = Vec::new();
         for tab in &self.tabs {
-            if !groups.contains(&tab.group) {
+            if tab.space == self.current().space && !groups.contains(&tab.group) {
                 groups.push(tab.group.clone());
             }
         }
         groups
     }
     pub fn group_tabs(&self) -> Vec<usize> {
-        self.tabs
+        let mut indices: Vec<_> = self
+            .tabs
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.group == self.current().group)
+            .filter(|(_, t)| t.space == self.current().space && t.group == self.current().group)
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        indices.sort_by_key(|&i| !self.tabs[i].pinned);
+        indices
     }
     fn session(&self) -> Session {
         // Play keeps clicked links and sign-in flows in a transient stack.
@@ -447,6 +471,7 @@ impl App {
         Session {
             open: self.tabs.iter().map(Link::from_tab).collect(),
             active: self.sel,
+            spaces: self.spaces.clone(),
             saved: self.saved.clone(),
         }
     }
@@ -483,16 +508,6 @@ impl App {
         self.archive.search(filter, &query);
         self.scroll = 0;
     }
-    pub fn group_field(&self) -> Area {
-        let width = (self.w - 80).min(728);
-        bx((self.w - width) / 2, HEADER + 92, width - 256, 42)
-    }
-    fn read_name(&self) -> Option<String> {
-        if !matches!(self.panel, Panel::Groups(_)) {
-            return None;
-        }
-        session::group_name(&edit::submitted_text(self.edit)?)
-    }
     pub fn current(&self) -> &Tab {
         &self.tabs[self.sel]
     }
@@ -522,7 +537,11 @@ impl App {
         self.toast = Some((text.into(), Instant::now() + Duration::from_secs(4)));
     }
     pub fn refresh(&self) {
-        if let Some(pop) = self.popup.as_ref().filter(|_| self.panel.floating()) {
+        if let Some(pop) = self
+            .popup
+            .as_ref()
+            .filter(|_| self.panel.floating() || self.peek_rail)
+        {
             pop.refresh();
         }
         unsafe {
@@ -660,8 +679,6 @@ impl App {
                     self.archive_field()
                 } else if self.panel.site_form() {
                     self.site_field()
-                } else if groups {
-                    self.group_field()
                 } else {
                     self.address_rect()
                 };
@@ -825,6 +842,22 @@ impl App {
         if !matches!(p, Panel::Archive | Panel::Preview | Panel::ClearArchive) {
             self.archive = Default::default();
         }
+        if p != Panel::Page {
+            self.peek_rail = false;
+        }
+        if !p.organizer() {
+            self.organizing_tab = None;
+        } else if self.organizing_tab.is_none() {
+            self.organizing_tab = Some(self.current().id);
+        }
+        if let Panel::EditSpace(id) = &p {
+            self.pending_color = self
+                .spaces
+                .iter()
+                .find(|s| Some(s.id) == *id)
+                .map(|s| s.color)
+                .unwrap_or(self.spaces.len() as u8 % 6);
+        }
         self.panel = p;
         self.scroll = 0;
         self.hover = None;
@@ -835,8 +868,6 @@ impl App {
                 &self.archive.query,
                 "Search titles, folders or addresses",
             );
-        } else if matches!(self.panel, Panel::Groups(_)) {
-            edit::set(self.edit, "", "Group name");
         } else if let Panel::SiteAddress(index) = self.panel {
             let start = index
                 .and_then(|i| self.prefs.sites.get(i))
@@ -866,6 +897,8 @@ impl App {
         }
         if self.panel.site_form() {
             self.focus_edit();
+        } else if self.panel.has_name_field() {
+            self.prepare_name_field();
         }
     }
     pub fn begin_review(&mut self, input: transfer::Input) {
@@ -1310,59 +1343,15 @@ impl App {
                 self.site_page = self.site_page.saturating_add_signed(direction as isize);
             }
             Action::Submit if self.panel.site_form() => self.save_site_form(),
-            Action::NewGroup => {
-                let groups = self.groups();
-                if let Some(name) = self.read_name() {
-                    if groups.contains(&name) {
-                        self.notice("Group already exists. Choose a new name.");
-                    } else {
-                        self.tabs.push(Tab {
-                            group: name,
-                            ..Tab::home()
-                        });
-                        self.select(self.tabs.len() - 1);
-                    }
-                } else {
-                    self.notice("Type a group name first.");
-                }
-            }
-            Action::SaveGroup => {
-                let used = self
-                    .saved
-                    .iter()
-                    .map(|t| t.name.clone())
-                    .collect::<Vec<_>>();
-                let name = session::distinct(
-                    &used,
-                    &self
-                        .read_name()
-                        .unwrap_or_else(|| self.current().group.clone()),
-                );
-                if let Some(snapshot) = self.session().snapshot(name.clone()) {
-                    self.saved.insert(0, snapshot);
-                    self.set_panel(Panel::Groups(true));
-                    self.notice(format!("Saved {name}"));
-                } else {
-                    self.notice("Open a page before saving this group.");
-                }
-            }
+            Action::Organize(op) => self.organize(op),
+            Action::NewGroup => self.create_group(),
+            Action::SaveGroup => self.save_group(),
             Action::MoveGroup(group) => {
                 if self.groups().contains(&group) {
-                    self.tabs[self.sel].group = group;
-                    self.select(self.sel);
+                    self.move_group(group);
                 }
             }
-            Action::OpenGroup(i) => {
-                if let Some(snapshot) = self.saved.get(i).cloned() {
-                    let group = session::distinct(&self.groups(), &snapshot.name);
-                    let active = self.tabs.len() + snapshot.active.min(snapshot.tabs.len() - 1);
-                    for mut link in snapshot.tabs {
-                        link.group = group.clone();
-                        self.tabs.push(Tab::from_link(link));
-                    }
-                    self.select(active);
-                }
-            }
+            Action::OpenGroup(i) => self.open_saved_group(i),
             Action::Select(i) => self.select(i),
             Action::Close(i) => self.close_tab(i),
             Action::CloseCurrent => self.close_tab(self.sel),
@@ -1399,9 +1388,6 @@ impl App {
             }
             Action::Submit if self.panel == Panel::Archive => {
                 self.find_imported(self.archive.filter)
-            }
-            Action::Submit if matches!(self.panel, Panel::Groups(_)) => {
-                self.do_action(Action::NewGroup)
             }
             Action::Submit => {
                 let Some(input) = edit::submitted_text(self.edit) else {
@@ -1517,6 +1503,17 @@ impl App {
             {
                 self.set_panel(Panel::Engines)
             }
+            Action::ExitPanel
+                if matches!(self.panel, Panel::EditSpace(_) | Panel::RemoveSpace(_)) =>
+            {
+                self.set_panel(Panel::Spaces)
+            }
+            Action::ExitPanel if matches!(self.panel, Panel::DeleteSaved(_)) => {
+                self.set_panel(Panel::Groups(true))
+            }
+            Action::ExitPanel if matches!(self.panel, Panel::CloseGroup(_)) => {
+                self.set_panel(Panel::Groups(false))
+            }
             Action::ExitPanel if self.panel == Panel::ResetKeys => self.set_panel(Panel::Keys),
             Action::ExitPanel if self.panel == Panel::Sources => self.set_panel(Panel::Import),
             Action::ExitPanel if matches!(self.panel, Panel::Preview | Panel::Reading) => {
@@ -1587,6 +1584,7 @@ impl App {
                     Panel::Sources => self.sources.len(),
                     Panel::Extensions => self.extensions.len(),
                     Panel::Sites => self.prefs.sites.len(),
+                    Panel::Spaces => self.spaces.len(),
                     Panel::Groups(true) => self.saved.len(),
                     Panel::Groups(false) => self.groups().len(),
                     _ => self
@@ -1608,9 +1606,12 @@ impl App {
         self.refresh();
     }
     pub fn rows(&self) -> usize {
+        if self.panel.organizer() {
+            return self.organizer_rows();
+        }
         ((self.h
             - HEADER
-            - if matches!(self.panel, Panel::Groups(_) | Panel::Archive) {
+            - if self.panel == Panel::Archive {
                 225
             } else {
                 155
@@ -1829,6 +1830,7 @@ impl App {
                         | Event::Action(
                             Action::Play
                                 | Action::New
+                                | Action::Organize(_)
                                 | Action::NewGroup
                                 | Action::Close(_)
                                 | Action::CloseCurrent
@@ -1851,10 +1853,20 @@ impl App {
                         )
                 );
         match event {
+            Event::RailPeek(open) => {
+                let open =
+                    open && self.panel == Panel::Page && self.rail_width() == 56 && !self.minimized;
+                if self.peek_rail != open {
+                    self.peek_rail = open;
+                    self.position_popup();
+                }
+            }
             Event::PageFocus(ticket) => {
                 // A renderer is a separate child window. Pointer messages over
                 // its surface never reach the browser's own WM_LBUTTONDOWN.
-                if self.current().ticket == ticket && self.panel.engine_menu() {
+                if self.current().ticket == ticket
+                    && (self.panel.engine_menu() || self.panel.organizer())
+                {
                     self.set_panel(Panel::Page);
                     self.focus_web();
                 }
@@ -1952,6 +1964,10 @@ impl App {
             Event::Action(a) => self.do_action(a),
             Event::Activate(yes) => {
                 self.active = yes;
+                if !yes && self.peek_rail {
+                    self.peek_rail = false;
+                    self.position_popup();
+                }
                 self.update_full_exit();
                 if self.player.is_some() {
                     self.layout();

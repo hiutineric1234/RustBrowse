@@ -20,6 +20,7 @@ impl Panel {
     }
     pub fn floating(&self) -> bool {
         self.engine_menu()
+            || self.organizer()
             || matches!(
                 self,
                 Self::Settings
@@ -37,14 +38,92 @@ impl Panel {
 }
 pub struct Popup {
     pub hwnd: HWND,
+    pub entry: Option<HWND>,
+    font: HFONT,
+    font_size: i32,
     area: Area,
     hits: Vec<(Area, Action)>,
     hover: Option<Action>,
     pressed: Option<Action>,
     dragging: bool,
+    rail: bool,
     scale: f32,
 }
+impl Drop for Popup {
+    fn drop(&mut self) {
+        unsafe {
+            if IsWindow(Some(self.hwnd)).as_bool() {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            if !self.font.is_invalid() {
+                let _ = DeleteObject(self.font.into());
+            }
+        }
+    }
+}
 impl Popup {
+    fn name_entry(&mut self, field: Option<Area>, oled: bool) {
+        unsafe {
+            let Some(field) = field else {
+                if let Some(entry) = self.entry {
+                    let _ = ShowWindow(entry, SW_HIDE);
+                }
+                return;
+            };
+            let entry = if let Some(entry) = self.entry {
+                entry
+            } else {
+                let Ok(entry) = CreateWindowExW(
+                    WS_EX_NOPARENTNOTIFY,
+                    MSFTEDIT_CLASS,
+                    w!(""),
+                    WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                    0,
+                    0,
+                    20,
+                    20,
+                    Some(self.hwnd),
+                    Some(HMENU(302 as _)),
+                    GetModuleHandleW(None).ok().map(|h| HINSTANCE(h.0)),
+                    None,
+                ) else {
+                    return;
+                };
+                if edit::install(entry).is_err() {
+                    let _ = DestroyWindow(entry);
+                    return;
+                }
+                self.entry = Some(entry);
+                entry
+            };
+            let size = (15.0 * self.scale).round() as i32;
+            if self.font_size != size {
+                let font = paint::font(size, false);
+                SendMessageW(
+                    entry,
+                    WM_SETFONT,
+                    Some(WPARAM(font.0 as usize)),
+                    Some(LPARAM(1)),
+                );
+                if !self.font.is_invalid() {
+                    let _ = DeleteObject(self.font.into());
+                }
+                self.font = font;
+                self.font_size = size;
+            }
+            edit::colors(entry, oled);
+            let pos = bx(field.x + 11, field.cy() - 11, field.w - 22, 23).pixels(self.scale);
+            let _ = SetWindowPos(
+                entry,
+                Some(HWND_TOP),
+                pos.left,
+                pos.top,
+                pos.right - pos.left,
+                pos.bottom - pos.top,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            );
+        }
+    }
     fn new(parent: HWND) -> windows::core::Result<Self> {
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -75,12 +154,16 @@ impl Popup {
             )?;
             Ok(Self {
                 hwnd,
+                entry: None,
+                font: HFONT::default(),
+                font_size: 0,
                 area: Area::default(),
                 scale: 1.,
                 hits: vec![],
                 hover: None,
                 pressed: None,
                 dragging: false,
+                rail: false,
             })
         }
     }
@@ -125,7 +208,7 @@ impl Popup {
         }
         self.refresh();
     }
-    fn input(&mut self, owner: HWND, msg: u32, lp: LPARAM) {
+    fn input(&mut self, owner: HWND, msg: u32, lp: LPARAM, tabs: &[state::Tab], private: bool) {
         let x = (lp.0 as i16 as f32 / self.scale) as i32;
         let y = ((lp.0 >> 16) as i16 as f32 / self.scale) as i32;
         let mut hit = self
@@ -134,7 +217,23 @@ impl Popup {
             .rev()
             .find(|(r, _)| r.has(x, y))
             .map(|(_, a)| a.clone());
+        if self.rail && matches!(msg, WM_RBUTTONUP | WM_MBUTTONUP) {
+            if let Some(Action::Select(index) | Action::Close(index)) = hit {
+                if msg == WM_MBUTTONUP {
+                    post(owner, Event::Action(Action::Close(index)));
+                } else if let Some(t) = tabs.get(index).filter(|_| !private) {
+                    post(
+                        owner,
+                        Event::Action(Action::Organize(state::Organize::Tab(t.id))),
+                    );
+                }
+            }
+            return;
+        }
         if msg == WM_MOUSELEAVE {
+            if self.rail {
+                post(owner, Event::RailPeek(false));
+            }
             hit = None;
         }
         if msg == WM_MOUSEMOVE {
@@ -223,7 +322,10 @@ impl Popup {
 }
 impl App {
     pub fn position_popup(&mut self) {
-        if !self.panel.floating() || self.minimized {
+        if self.panel != Panel::Page || self.minimized || self.rail_width() != 56 {
+            self.peek_rail = false;
+        }
+        if !self.panel.floating() && !self.peek_rail || self.minimized {
             if let Some(v) = self.popup.as_mut() {
                 v.position(Area::default(), self.scale, false);
             }
@@ -239,12 +341,40 @@ impl App {
                 }
             }
         }
-        let top = if self.panel.engine_menu() {
+        if self.peek_rail {
+            // Cover the page with the expanded rail, never resize the page.
+            let area = bx(
+                0,
+                self.header(),
+                (self.w / 5).clamp(215, 240),
+                self.h - self.header(),
+            );
+            if let Some(pop) = self.popup.as_mut() {
+                pop.rail = true;
+                pop.name_entry(None, self.prefs.oled);
+                pop.position(area, self.scale, true);
+                unsafe {
+                    let mut cursor = POINT::default();
+                    if GetCursorPos(&mut cursor).is_ok() && WindowFromPoint(cursor) == pop.hwnd {
+                        let mut track = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: pop.hwnd,
+                            ..Default::default()
+                        };
+                        let _ = TrackMouseEvent(&mut track);
+                    }
+                }
+            }
+            return;
+        }
+        let top = if self.panel.engine_menu() || self.panel.organizer() {
             state::TOP + 5
         } else {
             self.header() + 7
         };
         let (w, h) = match self.panel {
+            _ if self.panel.organizer() => (436, self.organizer_height()),
             Panel::Engines => (390, 345),
             Panel::SiteRules | Panel::EngineDefaults => (390, 303),
             Panel::ConfirmTab(..) => (410, 245),
@@ -257,7 +387,9 @@ impl App {
         };
         let h = h.min(self.h - top - 11);
         let w = w.min(self.w - 24);
-        let right = if self.panel.engine_menu() {
+        let right = if self.panel.organizer() {
+            w + 12
+        } else if self.panel.engine_menu() {
             self.hits
                 .iter()
                 .find_map(|(area, action)| {
@@ -268,15 +400,18 @@ impl App {
             self.w - 12
         };
         let area = bx((right - w).clamp(12, (self.w - w - 12).max(12)), top, w, h);
+        let field = self.name_field(w);
         if let Some(pop) = self.popup.as_mut() {
+            pop.rail = false;
             pop.position(area, self.scale, true);
+            pop.name_entry(field, self.prefs.oled);
         }
         if let Some(v) = &self.vault {
             v.position(bx(3, 46, w - 6, (h - 49).max(1)).pixels(self.scale), true);
         }
     }
     fn paint_popup(&mut self, dc: HDC) {
-        if !self.panel.floating() {
+        if !self.panel.floating() && !self.peek_rail {
             return;
         }
         let Some(mut v) = self.popup.take() else {
@@ -291,7 +426,11 @@ impl App {
             std::mem::swap(&mut self.hits, &mut v.hits);
             std::mem::swap(&mut self.hover, &mut v.hover);
             self.hits.clear();
-            self.floating_ui(&mut p, v.area.w, v.area.h, v.dragging);
+            if v.rail {
+                self.draw_rail(&mut p, v.area.w, 0, v.area.h);
+            } else {
+                self.floating_ui(&mut p, v.area.w, v.area.h, v.dragging);
+            }
             std::mem::swap(&mut self.hover, &mut v.hover);
             std::mem::swap(&mut self.hits, &mut v.hits);
         }
@@ -302,6 +441,8 @@ impl App {
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
+        WM_NOTIFY if wp.0 == 302 && lp.0 != 0 => edit::rich_notify(lp),
+        WM_COMMAND if wp.0 & 0xffff == 302 => edit::notification((wp.0 >> 16) as u32),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);
@@ -317,19 +458,29 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_MOUSEWHEEL => {
             if let Ok(parent) = GetParent(hwnd) {
+                let rail = DATA.with(|d| {
+                    d.try_borrow()
+                        .is_ok_and(|s| s.as_ref().is_some_and(|a| a.peek_rail))
+                });
+                let delta = if (wp.0 >> 16) as i16 > 0 { -3 } else { 3 };
                 post(
                     parent,
-                    Event::Action(Action::Scroll(if (wp.0 >> 16) as i16 > 0 { -3 } else { 3 })),
+                    Event::Action(if rail {
+                        Action::ScrollRail(delta)
+                    } else {
+                        Action::Scroll(delta)
+                    }),
                 );
             }
             return LRESULT(0);
         }
-        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_CAPTURECHANGED => {
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_CAPTURECHANGED
+        | WM_RBUTTONUP | WM_MBUTTONUP => {
             DATA.with(|d| {
                 if let Ok(mut state) = d.try_borrow_mut() {
                     if let Some(a) = state.as_mut() {
                         if let Some(pop) = a.popup.as_mut() {
-                            pop.input(a.hwnd, msg, lp);
+                            pop.input(a.hwnd, msg, lp, &a.tabs, a.private);
                         }
                     }
                 }

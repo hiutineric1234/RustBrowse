@@ -89,6 +89,7 @@ impl App {
                     .filter(|(_, t)| {
                         t.parked.is_none()
                             && t.group == self.current().group
+                            && t.space == self.current().space
                             && (t.live() || t.url.is_empty())
                     })
                     .min_by_key(|(i, _)| i.abs_diff(self.sel))

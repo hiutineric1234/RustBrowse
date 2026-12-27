@@ -94,21 +94,8 @@ impl App {
                 }
                 self.set_panel(Panel::Extensions);
             }
-            Panel::CloseGroup(g) => {
-                let active = self.current().group.clone();
-                let current = self.sel;
-                let prior_count = self.tabs[..current].iter().filter(|t| t.group != g).count();
-                self.tabs.retain(|t| t.group != g);
-                if self.tabs.is_empty() {
-                    self.tabs.push(Tab::home());
-                }
-                self.sel = if active == g {
-                    0
-                } else {
-                    prior_count.min(self.tabs.len() - 1)
-                };
-                self.select(self.sel);
-            }
+            Panel::CloseGroup(g) => self.close_group(&g),
+            Panel::RemoveSpace(id) => self.remove_space(id),
             Panel::DeleteSaved(i) => {
                 if i < self.saved.len() {
                     self.saved.remove(i);

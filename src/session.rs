@@ -7,8 +7,31 @@ use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path};
 
 pub const DEFAULT: &str = "Main";
+/// Space IDs are stable across renames. Older sessions belong to space 0.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Space {
+    pub id: u32,
+    pub name: String,
+    #[serde(default)]
+    pub color: u8,
+}
+impl Space {
+    pub fn initial() -> Vec<Self> {
+        vec![Self {
+            id: 0,
+            name: "Personal".into(),
+            color: 0,
+        }]
+    }
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Link {
+    #[serde(default)]
+    pub space: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_in_space: bool,
     pub title: String,
     pub url: String,
     pub group: String,
@@ -19,19 +42,18 @@ impl Link {
     pub fn from_tab(t: &Tab) -> Self {
         // A blank popup is a live WebView, never a restorable address. Do
         // not replay long transient redirects or common sign-in callbacks.
-        if (!t.url.is_empty() && !web(&t.url))
-            || (t.opener.is_some() && crate::model::sensitive(&t.url))
-        {
-            return Self {
-                title: "New tab".into(),
-                url: String::new(),
-                group: t.group.clone(),
-                engine_choice: t.engine_choice,
-            };
-        }
+        let blank = (!t.url.is_empty() && !web(&t.url))
+            || (t.opener.is_some() && crate::model::sensitive(&t.url));
         Self {
-            title: t.title.clone(),
-            url: t.url.clone(),
+            title: if blank {
+                "New tab".into()
+            } else {
+                t.title.clone()
+            },
+            url: if blank { String::new() } else { t.url.clone() },
+            space: t.space,
+            pinned: t.pinned,
+            last_in_space: t.last_in_space,
             group: t.group.clone(),
             engine_choice: t.engine_choice,
         }
@@ -43,11 +65,23 @@ pub struct Snapshot {
     pub tabs: Vec<Link>,
     pub active: usize,
 }
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Session {
+    #[serde(default = "Space::initial")]
+    pub spaces: Vec<Space>,
     pub open: Vec<Link>,
     pub active: usize,
     pub saved: Vec<Snapshot>,
+}
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            spaces: Space::initial(),
+            open: vec![],
+            active: 0,
+            saved: vec![],
+        }
+    }
 }
 pub fn group_name(raw: &str) -> Option<String> {
     let name: String = raw
@@ -192,6 +226,18 @@ impl Session {
         Ok(s)
     }
     fn validate(&self) -> Result<(), String> {
+        let mut ids = std::collections::HashSet::new();
+        if self.spaces.is_empty()
+            || self
+                .spaces
+                .iter()
+                .any(|s| !ids.insert(s.id) || group_name(&s.name).as_ref() != Some(&s.name))
+            || self.open.iter().any(|t| !ids.contains(&t.space))
+        {
+            return Err(
+                "Cannot read the saved spaces. Your original session has been preserved.".into(),
+            );
+        }
         if self
             .open
             .iter()
@@ -219,11 +265,16 @@ impl Session {
         let mut tabs = Vec::new();
         let mut active = 0;
         for (i, l) in self.open.iter().enumerate() {
-            if l.group == a.group && !l.url.is_empty() {
+            if l.space == a.space && l.group == a.group && !l.url.is_empty() {
                 if i == self.active {
                     active = tabs.len();
                 }
-                tabs.push(l.clone());
+                // A saved group can be reopened in any space.
+                tabs.push(Link {
+                    space: 0,
+                    last_in_space: false,
+                    ..l.clone()
+                });
             }
         }
         (!tabs.is_empty()).then_some(Snapshot { name, tabs, active })
@@ -238,6 +289,7 @@ mod tests {
             engine_choice: None,
             url: url.into(),
             title: "閱讀".into(),
+            ..Default::default()
         }
     }
     #[test]
@@ -251,6 +303,7 @@ mod tests {
             ],
             active: 2,
             saved: vec![],
+            ..Default::default()
         };
         let b = s.snapshot("Weekend".into()).unwrap();
         assert_eq!(b.active, 1);
@@ -281,6 +334,7 @@ mod tests {
             ],
             active: 1,
             saved: vec![],
+            ..Default::default()
         };
         let own = s.snapshot("Personal".into()).unwrap();
         let imported = s.snapshot("Imported".into()).unwrap();
@@ -354,6 +408,40 @@ mod tests {
         session.open[0].url = "file:///local".into();
         assert!(session.write(&path).is_err());
         assert_eq!(Session::read(&path).unwrap(), old);
+    }
+    #[test]
+    fn sessions_before_spaces_stay_readable_and_snapshots_do_not_mix_spaces() {
+        let raw = br#"{"open":[{"title":"Old","url":"https://example.org/","group":"Main","engine_choice":"Chromium"}],"active":0,"saved":[]}"#;
+        let mut s: Session = serde_json::from_slice(raw).unwrap();
+        s.validate().unwrap();
+        assert_eq!(s.spaces, Space::initial());
+        assert_eq!(s.open[0].space, 0);
+        assert!(!s.open[0].pinned);
+        s.spaces.push(Space {
+            id: 4,
+            name: "工作".into(),
+            color: 2,
+        });
+        s.open.push(Link {
+            space: 4,
+            pinned: true,
+            last_in_space: true,
+            ..link("Main", "https://example.net/")
+        });
+        s.active = 1;
+        let snapshot = s.snapshot("Reading".into()).unwrap();
+        assert_eq!(snapshot.tabs.len(), 1);
+        assert_eq!(snapshot.tabs[0].space, 0);
+        assert!(snapshot.tabs[0].pinned && !snapshot.tabs[0].last_in_space);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Session.json");
+        s.write(&path).unwrap();
+        assert_eq!(Session::read(&path).unwrap(), s);
+        s.spaces.pop();
+        assert!(s.write(&path).is_err());
+        s.spaces.push(s.spaces[0].clone());
+        assert!(s.validate().is_err());
+        assert_eq!(Session::read(&path).unwrap().spaces[1].name, "工作");
     }
     #[test]
     fn restored_names_are_unique() {

@@ -51,6 +51,8 @@ commands! {
     Search, Main, "search", "Search engine", "search", A::Show(P::Search), None;
     DefaultBrowser, Main, "default-browser", "Default browser", "globe", A::DefaultBrowser, None;
     Sites, Main, "sites", "Home shortcuts", "house", A::Show(P::Sites), None;
+    Spaces, Main, "spaces", "Spaces", "spaces", A::Show(P::Spaces), Some(with_shift(0x4a));
+    NextSpace, Shortcut, "next-space", "Next space", "", A::Organize(crate::state::Organize::NextSpace), None;
     Groups, Main, "groups", "Tab groups", "rail", A::Show(P::Groups(false)), Some(ctrl(0x47));
     Library, Main, "library", "Bookmarks", "save", A::Show(P::Library(false)), Some(ctrl(0x42));
     Shared, Main, "shared", "Shared tabs", "send", A::Show(P::Library(true)), None;

@@ -67,6 +67,7 @@ impl App {
         };
         self.tabs.push(Tab {
             group: self.tabs[parent].group.clone(),
+            space: self.tabs[parent].space,
             url: "about:blank".into(),
             title: "New window".into(),
             ticket: id,

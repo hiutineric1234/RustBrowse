@@ -307,7 +307,7 @@ impl Probe {
                     return;
                 }
                 post(a.hwnd, Event::Action(Action::CloseCurrent));
-                self.end(a, "PASS")
+                self.advance(260, "Test compact tab hover and spaces")
             }
             _ => {}
         }

@@ -9,6 +9,9 @@ impl Tab {
             url: l.url,
             title: l.title,
             group: l.group,
+            space: l.space,
+            pinned: l.pinned,
+            last_in_space: l.last_in_space,
             engine_choice: l.engine_choice,
             ..Self::home()
         }
@@ -21,6 +24,9 @@ impl Tab {
             engine_choice: None,
             servo_fallback: false,
             group: session::DEFAULT.into(),
+            space: 0,
+            pinned: false,
+            last_in_space: false,
             ticket: 0,
             opener: None,
             title: "New tab".into(),
@@ -245,10 +251,12 @@ impl App {
             return;
         }
         self.set_full(false);
-        if self.current().group != self.tabs[i].group {
+        if self.current().space != self.tabs[i].space || self.current().group != self.tabs[i].group
+        {
             self.first = 0;
         }
         self.sel = i;
+        self.remember_tab();
         self.manual_scroll = false;
         self.top_edit = false;
         if let Some(mode) = self.tabs[i].parked.take() {
@@ -271,6 +279,7 @@ impl App {
         let group = self.current().group.clone();
         self.tabs.push(Tab {
             group,
+            space: self.current().space,
             ..Tab::home()
         });
         self.select(self.tabs.len() - 1);
@@ -283,6 +292,7 @@ impl App {
             self.do_action(Action::EndPrivate);
             return;
         }
+        let space = self.current().space;
         let previous = self.current().group.clone();
         let opener = self.tabs[i].opener;
         self.cancel_windows(self.tabs[i].ticket);
@@ -296,20 +306,10 @@ impl App {
             self.layout();
             return;
         }
-        if self.tabs.is_empty() {
-            self.tabs.push(Tab::home());
-        }
         let next = opener
             .and_then(|source| self.tab_index(source))
-            .or_else(|| {
-                self.tabs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, t)| t.group == previous)
-                    .min_by_key(|(j, _)| j.abs_diff(i))
-                    .map(|(j, _)| j)
-            })
-            .unwrap_or(i.min(self.tabs.len() - 1));
+            .filter(|&j| self.tabs[j].space == space)
+            .unwrap_or_else(|| self.sibling_or_home(space, &previous, i));
         self.sel = next;
         self.select(next);
     }

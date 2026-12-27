@@ -280,21 +280,39 @@ fn init() -> Result<(), String> {
                     }
                     continue;
                 }
-                if msg.hwnd == edit && edit::composing() {
+                let form = msg.hwnd != edit
+                    && DATA.with(|d| {
+                        d.try_borrow().is_ok_and(|s| {
+                            s.as_ref().is_some_and(|a| {
+                                a.panel.has_name_field()
+                                    && a.popup.as_ref().and_then(|p| p.entry) == Some(msg.hwnd)
+                            })
+                        })
+                    });
+                if (msg.hwnd == edit || form) && edit::composing() {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                     continue;
                 }
-                if msg.hwnd == edit
+                if (msg.hwnd == edit || form)
                     && key == 0x41
                     && GetKeyState(VK_CONTROL.0 as i32) < 0
                     && GetKeyState(VK_MENU.0 as i32) >= 0
                     && GetKeyState(VK_SHIFT.0 as i32) >= 0
                 {
-                    edit::select_all(edit);
+                    edit::select_all(msg.hwnd);
                     continue;
                 }
                 let action = match key {
+                    13 if form => DATA.with(|d| {
+                        d.borrow().as_ref().map(|a| {
+                            if a.panel == Panel::Groups(false) {
+                                Action::NewGroup
+                            } else {
+                                Action::Organize(state::Organize::SaveSpace)
+                            }
+                        })
+                    }),
                     13 if msg.hwnd == edit => Some(Action::Submit),
                     27 => Some(Action::ExitPanel),
                     _ => shortcut(key),
@@ -444,7 +462,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return LRESULT(0);
         }
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MBUTTONUP
-        | WM_MOUSEWHEEL => {
+        | WM_RBUTTONUP | WM_MOUSEWHEEL => {
             DATA.with(|d| {
                 let Ok(mut state) = d.try_borrow_mut() else {
                     return;
@@ -455,6 +473,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     if matches!(
                         a.panel,
                         Panel::Library(_)
+                            | Panel::Spaces
                             | Panel::Groups(_)
                             | Panel::Extensions
                             | Panel::Keys
@@ -484,6 +503,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 let x = (lp.0 as i16 as f32 / a.scale) as i32;
                 let y = ((lp.0 >> 16) as i16 as f32 / a.scale) as i32;
+                if msg == WM_MOUSEMOVE && a.panel == Panel::Page && a.pressed.is_none() {
+                    let peek =
+                        a.rail_width() == 56 && (0..56).contains(&x) && y >= a.header() && y < a.h;
+                    if peek != a.peek_rail {
+                        post(hwnd, Event::RailPeek(peek));
+                    }
+                }
                 let hit = if msg == WM_MOUSELEAVE {
                     None
                 } else {
@@ -521,6 +547,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 if msg == WM_LBUTTONUP && a.pressed.take() == hit {
                     if let Some(c) = hit {
                         post(hwnd, Event::Action(c));
+                    }
+                } else if msg == WM_RBUTTONUP {
+                    if let Some(Action::Select(i) | Action::Close(i)) = hit {
+                        if let Some(t) = a.tabs.get(i).filter(|_| !a.private) {
+                            post(
+                                hwnd,
+                                Event::Action(Action::Organize(state::Organize::Tab(t.id))),
+                            );
+                        }
                     }
                 } else if msg == WM_MBUTTONUP {
                     if let Some(Action::Select(i) | Action::Close(i)) = hit {

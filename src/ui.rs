@@ -2,6 +2,7 @@ mod engines;
 mod floating;
 mod home;
 mod menu;
+mod organizer;
 mod rail;
 use crate::player::Profile;
 use crate::{
@@ -152,7 +153,6 @@ impl App {
                 Panel::Page if self.home() => self.home_ui(&mut p),
                 Panel::Profiles => self.profile_ui(&mut p),
                 Panel::Page => self.wait_ui(&mut p),
-                Panel::Groups(saved) => self.group_ui(&mut p, saved),
                 Panel::Import => self.import_ui(&mut p),
                 Panel::Sources => self.sources_ui(&mut p),
                 Panel::Reading => {
@@ -633,145 +633,6 @@ impl App {
             Action::Scroll(self.rows() as i32),
             false,
         );
-    }
-    fn group_ui(&mut self, p: &mut Canvas, saved: bool) {
-        let (x, y, w) = self.heading(p, "Tab groups");
-        self.section_button(
-            p,
-            bx(x + w - 206, y + 6, 99, 36),
-            "Open",
-            Action::Show(Panel::Groups(false)),
-            !saved,
-        );
-        self.section_button(
-            p,
-            bx(x + w - 104, y + 6, 104, 36),
-            "Saved",
-            Action::Show(Panel::Groups(true)),
-            saved,
-        );
-        let edit = self.group_field();
-        p.field(edit, 11, self.field(), unsafe { GetFocus() } == self.edit);
-        self.btn(
-            p,
-            bx(x + w - 245, edit.y, 113, 42),
-            "+ New group",
-            Action::NewGroup,
-            0,
-        );
-        self.btn(
-            p,
-            bx(x + w - 122, edit.y, 122, 42),
-            "Save group",
-            Action::SaveGroup,
-            1,
-        );
-        let groups = self.groups();
-        let n = if saved {
-            self.saved.len()
-        } else {
-            groups.len()
-        };
-        if n == 0 {
-            self.empty(p,edit.y+55,"Save a group for later","Save group keeps the current group’s links together. Open tabs also restore automatically.");
-        }
-        self.scroll = self.scroll.min(n.saturating_sub(self.rows()));
-        for i in self.scroll..(self.scroll + self.rows()).min(n) {
-            let top = edit.y + 56 + (i - self.scroll) as i32 * 60;
-            let row = bx(x, top, w, 54);
-            let (name, count, action, remove) = if saved {
-                let b = &self.saved[i];
-                (
-                    b.name.clone(),
-                    b.tabs.len(),
-                    Action::OpenGroup(i),
-                    Panel::DeleteSaved(i),
-                )
-            } else {
-                let name = groups[i].clone();
-                let tabs = self
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, t)| t.group == name)
-                    .map(|(j, _)| j)
-                    .collect::<Vec<_>>();
-                let index = if tabs.contains(&self.sel) {
-                    self.sel
-                } else {
-                    tabs[0]
-                };
-                (
-                    name.clone(),
-                    tabs.len(),
-                    Action::Select(index),
-                    Panel::CloseGroup(name),
-                )
-            };
-            let selected = !saved && self.current().group == name;
-            let hover = self.target(row, action);
-            if selected || hover {
-                p.glass(row, 11, if selected { TINT } else { CARD });
-            }
-            let cy = row.cy();
-            p.circle(
-                (x + 21) as f32,
-                cy as f32,
-                4.5,
-                [MINT, PEACH, 0xa4bbed, 0xc7addb][i % 4],
-            );
-            p.text(
-                bx(x + 40, top, w - 345, 54),
-                &name,
-                16,
-                true,
-                self.fg(),
-                false,
-            );
-            p.text(
-                bx(x + w - 290, top, 84, 54),
-                &format!("{count} tab{}", if count == 1 { "" } else { "s" }),
-                13,
-                false,
-                SOFT,
-                false,
-            );
-            if saved {
-                p.text(
-                    bx(x + w - 181, top, 127, 54),
-                    "Reopen",
-                    14,
-                    true,
-                    MINT,
-                    true,
-                );
-            } else if !selected {
-                self.btn(
-                    p,
-                    bx(x + w - 192, top + 9, 144, 36),
-                    "Move tab here",
-                    Action::MoveGroup(name),
-                    0,
-                );
-            } else {
-                p.text(
-                    bx(x + w - 174, top, 108, 54),
-                    "Current",
-                    13,
-                    true,
-                    MINT,
-                    true,
-                );
-            }
-            self.icon_button(
-                p,
-                bx(x + w - 41, top + 10, 32, 34),
-                "close",
-                Action::Show(remove),
-                false,
-            );
-        }
-        self.pager(p, n);
     }
     fn import_ui(&mut self, p: &mut Canvas) {
         let (x, y, w) = self.heading(p, "Import browser data");
@@ -1508,8 +1369,6 @@ impl App {
             Panel::ClearArchive=>("Clear imported data?".into(),"This clears imported links and history from the local archive.","Bookmarks in Library and saved tab groups will remain.".into(),"Clear"),
             Panel::Discard=>("Unload other tabs?".into(),"The URLs stay in the tab strip. Unsaved form changes and Servo navigation may be lost.","AFK games, paused games and Chromium tabs playing audio stay loaded.".into(),"Unload"),
             Panel::Remove(item)=>("Remove this link?".into(),"This removal will also be applied to your phone on the next sync.",item.url,"Remove"),
-            Panel::DeleteSaved(i)=>("Delete saved group?".into(),"Your currently open tabs will stay open.",self.saved.get(i).map(|g|g.name.clone()).unwrap_or_default(),"Delete"),
-            Panel::CloseGroup(g)=>("Close this group?".into(),"Its open tabs will be closed. Save the group first if you need it later.",g,"Close group"),
             Panel::Install(path)=>("Trust this extension?".into(),"An extension may read and change pages you visit. Only load code you trust.",path,"Load"),
             Panel::ResetKeys=>("Restore default shortcuts?".to_owned(),"This removes all custom keyboard shortcuts.","Your pinned tools and other settings will stay the same.".into(),"Restore"),
             Panel::RemoveSite(i)=>("Remove this shortcut?".into(),"This only removes the site from your home page.",self.prefs.sites.get(i).map(|s|s.title.clone()).unwrap_or_default(),"Remove"),

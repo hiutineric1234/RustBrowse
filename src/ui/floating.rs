@@ -14,7 +14,9 @@ impl App {
             Action::ExitPanel,
             false,
         );
-        if self.panel.engine_menu() {
+        if self.panel.organizer() {
+            self.organizer_ui(p, width, height);
+        } else if self.panel.engine_menu() {
             self.engine_menu_ui(p, width, height);
         } else if matches!(self.panel, Panel::Settings | Panel::Addons) {
             self.tools_menu(p, width, height);

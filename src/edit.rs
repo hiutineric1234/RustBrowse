@@ -7,7 +7,7 @@ use windows::Win32::UI::{
 };
 thread_local! {
     static COMPOSING:Cell<bool>=const{Cell::new(false)};
-    static HINT:Cell<&'static str>=const{Cell::new("")};
+    static HINTS:RefCell<std::collections::BTreeMap<isize,&'static str>>=const{RefCell::new(std::collections::BTreeMap::new())};
 }
 pub fn composing() -> bool {
     COMPOSING.with(Cell::get)
@@ -61,7 +61,7 @@ pub fn set(hwnd: HWND, text: &str, hint: &'static str) {
     if composing() && unsafe { GetFocus() } == hwnd {
         return;
     }
-    HINT.with(|s| s.set(hint));
+    HINTS.with(|s| s.borrow_mut().insert(hwnd.0 as isize, hint));
     unsafe {
         if text != current_text(hwnd) {
             let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
@@ -159,7 +159,10 @@ unsafe extern "system" fn edit_proc(
 ) -> LRESULT {
     match msg {
         WM_IME_STARTCOMPOSITION => notification(EN_STARTCOMPOSITION),
-        WM_IME_ENDCOMPOSITION | WM_KILLFOCUS | WM_NCDESTROY => notification(EN_ENDCOMPOSITION),
+        WM_IME_ENDCOMPOSITION | WM_KILLFOCUS => notification(EN_ENDCOMPOSITION),
+        WM_NCDESTROY => {
+            HINTS.with(|s| s.borrow_mut().remove(&(hwnd.0 as isize)));
+        }
         _ => {}
     }
     let result = DefSubclassProc(hwnd, msg, wp, lp);
@@ -168,7 +171,10 @@ unsafe extern "system" fn edit_proc(
     }
     // A cue is a decoration when idle. Never put it under a TSF preedit overlay.
     if msg == WM_PAINT && !composing() && GetFocus() != hwnd && GetWindowTextLengthW(hwnd) == 0 {
-        let mut hint: Vec<u16> = HINT.with(Cell::get).encode_utf16().collect();
+        let mut hint: Vec<u16> = HINTS
+            .with(|s| s.borrow().get(&(hwnd.0 as isize)).copied().unwrap_or(""))
+            .encode_utf16()
+            .collect();
         let dc = GetDC(Some(hwnd));
         let font = SendMessageW(hwnd, WM_GETFONT, None, None);
         let old = SelectObject(dc, HGDIOBJ(font.0 as _));

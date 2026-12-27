@@ -5,7 +5,7 @@ impl Panel {
         matches!(self, Self::SiteAddress(_) | Self::SiteName(..))
     }
     pub fn uses_edit(&self) -> bool {
-        self.site_form() || matches!(self, Self::Groups(_) | Self::Archive)
+        self.site_form() || matches!(self, Self::Archive)
     }
 }
 impl App {
@@ -19,7 +19,7 @@ impl App {
         }
     }
     pub fn rail_slots(&self) -> usize {
-        ((self.h - self.header() - 150) / 43).max(1) as usize
+        ((self.h - self.header() - if self.private { 150 } else { 196 }) / 43).max(1) as usize
     }
     pub fn site_field(&self) -> Area {
         let w = (self.w - 120).min(566);
