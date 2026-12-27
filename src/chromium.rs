@@ -254,6 +254,13 @@ impl Page {
             })),
             &mut 0,
         )?;
+        ctl.0.add_GotFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                post(hwnd, Event::PageFocus(id));
+                Ok(())
+            })),
+            &mut 0,
+        )?;
         ctl.0.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {

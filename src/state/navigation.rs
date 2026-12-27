@@ -144,8 +144,8 @@ impl App {
             false,
         );
         let reload = !t.url.is_empty() && t.engine != Some(next.engine);
-        if reload && (!navigable(&t.url) || t.opener.is_some()) {
-            self.notice("Choose an engine on a regular page. This link still needs its opener.");
+        if reload && (!navigable(&t.url) || sensitive(&t.url)) {
+            self.notice("Finish signing in or open a regular page before changing engines.");
             return;
         }
         if reload && !confirmed && t.ticket != 0 {
@@ -157,7 +157,9 @@ impl App {
         t.servo_fallback = false;
         t.why = next.reason;
         if reload {
+            let ticket = t.ticket;
             t.off();
+            self.cancel_windows(ticket);
             self.select(self.sel);
         } else {
             self.set_panel(Panel::Page);

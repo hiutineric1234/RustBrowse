@@ -7,17 +7,29 @@ use crate::{
 };
 
 impl Panel {
-    pub fn floating(&self) -> bool {
+    pub fn engine_menu(&self) -> bool {
         matches!(
             self,
-            Self::Settings
-                | Self::Addons
-                | Self::Music
-                | Self::Volume
-                | Self::Vault
-                | Self::Bitwarden
-                | Self::DownloadBitwarden
+            Self::Engines
+                | Self::SiteRules
+                | Self::EngineDefaults
+                | Self::ConfirmTab(..)
+                | Self::ConfirmSite(..)
+                | Self::Confirm(_)
         )
+    }
+    pub fn floating(&self) -> bool {
+        self.engine_menu()
+            || matches!(
+                self,
+                Self::Settings
+                    | Self::Addons
+                    | Self::Music
+                    | Self::Volume
+                    | Self::Vault
+                    | Self::Bitwarden
+                    | Self::DownloadBitwarden
+            )
     }
     pub fn shows_page(&self) -> bool {
         self == &Self::Page || self.floating()
@@ -188,6 +200,12 @@ impl Popup {
         }
     }
     #[cfg(debug_assertions)]
+    pub fn target(&self, action: &Action) -> Option<Area> {
+        self.hits
+            .iter()
+            .find_map(|(r, a)| (a == action).then_some(*r))
+    }
+    #[cfg(debug_assertions)]
     pub fn in_front(&self, owner: HWND) -> bool {
         unsafe {
             let area = self.area.pixels(self.scale);
@@ -221,8 +239,16 @@ impl App {
                 }
             }
         }
-        let top = self.header() + 7;
+        let top = if self.panel.engine_menu() {
+            state::TOP + 5
+        } else {
+            self.header() + 7
+        };
         let (w, h) = match self.panel {
+            Panel::Engines => (390, 345),
+            Panel::SiteRules | Panel::EngineDefaults => (390, 303),
+            Panel::ConfirmTab(..) => (410, 245),
+            Panel::ConfirmSite(..) | Panel::Confirm(_) => (390, 188),
             Panel::Music => (468, 364),
             Panel::Volume => (456, 292),
             Panel::Vault => (414, 678),
@@ -231,7 +257,17 @@ impl App {
         };
         let h = h.min(self.h - top - 11);
         let w = w.min(self.w - 24);
-        let area = bx(self.w - w - 12, top, w, h);
+        let right = if self.panel.engine_menu() {
+            self.hits
+                .iter()
+                .find_map(|(area, action)| {
+                    (*action == Action::Show(Panel::Engines)).then_some(area.x + area.w)
+                })
+                .unwrap_or(self.w - 12)
+        } else {
+            self.w - 12
+        };
+        let area = bx((right - w).clamp(12, (self.w - w - 12).max(12)), top, w, h);
         if let Some(pop) = self.popup.as_mut() {
             pop.position(area, self.scale, true);
         }

@@ -121,7 +121,7 @@ impl GameJob {
                 && info
                     .ControlFlags
                     .contains(JOB_OBJECT_CPU_RATE_CONTROL_ENABLE))
-            .then(|| info.Anonymous.CpuRate / 100))
+            .then_some(info.Anonymous.CpuRate / 100))
         }
     }
 }

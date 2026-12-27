@@ -2,6 +2,18 @@
 use super::*;
 
 impl Probe {
+    pub(super) fn click_popup(&mut self, a: &App, action: Action) -> bool {
+        let Some(pop) = a.popup.as_ref().filter(|p| p.in_front(a.hwnd)) else {
+            self.end(a, "FAIL floating control not visible above the page");
+            return false;
+        };
+        let Some(area) = pop.target(&action) else {
+            self.end(a, &format!("FAIL popup action unavailable: {action:?}"));
+            return false;
+        };
+        Self::click_area(pop.hwnd, area, a.scale);
+        true
+    }
     fn measure_frame(&mut self, a: &App) {
         use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
         let mut visible = RECT::default();
@@ -210,20 +222,20 @@ impl Probe {
             }
             241 if a.panel == Panel::Engines => {
                 self.snap(a, "tab-engine");
-                let Some((area, _)) = a
-                    .hits
-                    .iter()
-                    .find(|(_, c)| *c == Action::TabEngine(Some(Engine::Servo)))
-                else {
-                    self.end(a, "FAIL no tab-only Servo choice");
+                if !a.current().page.as_ref().is_some_and(|p| p.visible) {
+                    self.end(a, "FAIL engine panel hid the open page");
                     return;
-                };
-                Self::click_area(a.hwnd, *area, a.scale);
+                }
+                if !self.click_popup(a, Action::TabEngine(Some(Engine::Servo))) {
+                    return;
+                }
                 self.advance(242, "Clicked Servo in the current tab section");
             }
             242 if matches!(a.panel, Panel::ConfirmTab(..)) => {
-                post(a.hwnd, Event::Action(Action::Apply));
-                self.advance(243, "Confirm reload of this tab only");
+                self.snap(a, "tab-confirm");
+                if self.click_popup(a, Action::Apply) {
+                    self.advance(243, "Confirm reload of this tab only");
+                }
             }
             243 if a.in_servo() && a.current().title == "Second local page" => {
                 let stored = session::Session::read(&a.base.join("Session.json")).unwrap();
@@ -249,8 +261,18 @@ impl Probe {
             }
             244 if a.current().ticket == self.ticket && a.tabs[1].live() => {
                 post(a.hwnd, Event::Action(Action::Select(1)));
-                post(a.hwnd, Event::Action(Action::TabEngine(None)));
-                post(a.hwnd, Event::Action(Action::Apply));
+                post(a.hwnd, Event::Action(Action::Show(Panel::Engines)));
+                self.advance(246, "Open the engine popup over the Servo view");
+            }
+            246 if a.panel == Panel::Engines => {
+                if self.click_popup(a, Action::TabEngine(None)) {
+                    self.advance(247, "Choose default from the Servo tab");
+                }
+            }
+            247 if matches!(a.panel, Panel::ConfirmTab(..)) => {
+                if !self.click_popup(a, Action::Apply) {
+                    return;
+                }
                 self.advance(
                     245,
                     "Reset the tab override without disturbing its neighbor",
@@ -261,6 +283,30 @@ impl Probe {
                 && a.current().engine_choice.is_none()
                 && a.tabs[0].ticket == self.ticket =>
             {
+                post(
+                    a.hwnd,
+                    Event::Action(Action::TabEngine(Some(Engine::Servo))),
+                );
+                self.advance(248, "Offer another tab for a temporary Servo session");
+            }
+            248 if matches!(a.panel, Panel::ConfirmTab(..)) => {
+                if self.click_popup(a, Action::TryEngine) {
+                    self.advance(
+                        249,
+                        "Keep the signed-in page and try the address separately",
+                    );
+                }
+            }
+            249 if a.in_servo() && a.current().title == "Second local page" => {
+                if a.tabs.len() != 3
+                    || a.tabs[0].ticket != self.ticket
+                    || a.tabs[1].page.is_none()
+                    || a.tabs[1].engine_choice.is_some()
+                {
+                    self.end(a, "FAIL preview did not retain the source page");
+                    return;
+                }
+                post(a.hwnd, Event::Action(Action::CloseCurrent));
                 self.end(a, "PASS")
             }
             _ => {}

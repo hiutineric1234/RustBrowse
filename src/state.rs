@@ -64,6 +64,7 @@ pub enum Panel {
     ConfirmSite(String, Option<Engine>),
     ConfirmTab(u64, String, Option<Engine>),
     EngineDefaults,
+    SiteRules,
     Remove(Box<Entry>),
     Discard,
 }
@@ -126,6 +127,7 @@ pub enum Action {
     Mode(Mode),
     Site(Option<Engine>),
     TabEngine(Option<Engine>),
+    TryEngine,
     Show(Panel),
     ExitPanel,
     Bookmark,
@@ -194,6 +196,7 @@ pub enum Event {
     Environment(u64, Result<chromium::Environment, String>),
     Created(u64, Result<chromium::Page, String>),
     Exited(u32),
+    PageFocus(u64),
     Title(u64, String),
     Loading(u64, u64),
     Loaded(u64, u64, bool),
@@ -1452,6 +1455,24 @@ impl App {
                 self.layout();
                 self.save_prefs();
             }
+            Action::TryEngine => {
+                if let Panel::ConfirmTab(id, url, choice) = self.panel.clone() {
+                    // Open only a regular URL. Leave the original document and
+                    // its opener, forms and authentication state intact.
+                    if self.current().id == id
+                        && self.current().url == url
+                        && web(&url)
+                        && !sensitive(&url)
+                    {
+                        self.new_tab();
+                        self.tabs[self.sel].engine_choice = choice;
+                        self.load(url);
+                    } else {
+                        self.set_panel(Panel::Engines);
+                        self.notice("The page has changed. Review its address first.");
+                    }
+                }
+            }
             Action::Mode(mode) => {
                 let will_close = self.tabs.iter().enumerate().any(|(i, t)| {
                     t.ticket != 0
@@ -1488,7 +1509,10 @@ impl App {
             Action::ExitPanel
                 if matches!(
                     self.panel,
-                    Panel::ConfirmTab(..) | Panel::EngineDefaults | Panel::ConfirmSite(..)
+                    Panel::ConfirmTab(..)
+                        | Panel::EngineDefaults
+                        | Panel::SiteRules
+                        | Panel::ConfirmSite(..)
                 ) =>
             {
                 self.set_panel(Panel::Engines)
@@ -1821,11 +1845,20 @@ impl App {
                                 | Action::PlaceEdit(_)
                                 | Action::Submit
                                 | Action::TabEngine(_)
+                                | Action::TryEngine
                                 | Action::Mode(_)
                                 | Action::Reload
                         )
                 );
         match event {
+            Event::PageFocus(ticket) => {
+                // A renderer is a separate child window. Pointer messages over
+                // its surface never reach the browser's own WM_LBUTTONDOWN.
+                if self.current().ticket == ticket && self.panel.engine_menu() {
+                    self.set_panel(Panel::Page);
+                    self.focus_web();
+                }
+            }
             Event::ExtensionAction(id, entry) => {
                 self.extension_query = None;
                 if !self.private

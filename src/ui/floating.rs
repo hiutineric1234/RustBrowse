@@ -14,7 +14,9 @@ impl App {
             Action::ExitPanel,
             false,
         );
-        if matches!(self.panel, Panel::Settings | Panel::Addons) {
+        if self.panel.engine_menu() {
+            self.engine_menu_ui(p, width, height);
+        } else if matches!(self.panel, Panel::Settings | Panel::Addons) {
             self.tools_menu(p, width, height);
         } else if matches!(self.panel, Panel::Music | Panel::Volume) {
             self.sound_ui(p, width, height, dragging);
