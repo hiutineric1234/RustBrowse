@@ -1,4 +1,4 @@
-Sable 0.2  |  Windows x64
+Sable 0.4  |  Windows x64
 ==========================
 
 繁體中文
@@ -16,7 +16,7 @@ Sable 0.2  |  Windows x64
 4. 核對類別、數量同 Library 選項後先匯入。Ctrl+B 睇書籤，Ctrl+G → Saved 睇群組，
    Ctrl+H 搜尋已匯入嘅紀錄。分頁唔會自動全部打開。
 5. 手機用 Library → Import 揀 Sable Transfer JSON。想同步書籤同 Shared tabs，
-   將兩部機連到同一私人網絡，電腦揀 ••• → Sync phone，手機 Library → Scan to sync。
+   將兩部機連到同一私人網絡，電腦揀 ••• → Library and sync → Sync phone，手機 Library → Scan to sync。
    核對電腦地址。QR 碼只用一次，兩分鐘後過期。刪除都會同步。
 
 搬移檔同本機資料可能包含私人網址。密碼、Cookie、付款、登入狀態同無痕分頁唔會搬移。
@@ -24,20 +24,35 @@ Sable 0.2  |  Windows x64
 
 日常操作
 
-• 左邊直排分頁可收窄。左上角 Main 管理群組，Ctrl+S 儲存整組，Saved groups 開副本。
-  重開時還原分頁同目前位置，其他分頁按需要先載入。表格同播放進度未必保留。
-• 搜尋預設 Google。首頁 Search with Google 可以轉搜尋器，Add site 加網站，
-  Edit sites 可以改名、排序同移除。••• 入面撳圖釘自訂頂欄。
-• ••• → Keyboard shortcuts，撳想改嘅功能再按新組合鍵。Esc 取消，Delete 清除。
-  Reset 還原一項，Restore defaults 還原全部。以下按鍵係出廠設定。
-• Auto 預設用 Chromium，只有你指定嘅網站先用 Servo。On 全部用 Chromium，
-  Off 全部用實驗版 Servo。登入、影片、網遊同外掛建議用 Chromium。
-• F10 切換無邊框視窗，F11 切換全螢幕。滑鼠移到頂部中央可退出，或者按 Esc。
-  無邊框模式可拖動頂部網址區同拉闊視窗邊緣。••• 可切換 OLED 同記憶體節省。
-• Play 沿用目前 Chromium 分頁。Browser 返回普通介面。Ctrl+Shift+A 切換 AFK。
-  AFK 降低背景用量，Pause 嘗試暫停，遊戲可能斷線。••• → Isolated Play
-  使用獨立登入環境，轉過去只帶網址。全部由同一個 Sable.exe 開啟。
-• ••• → Music player 播放本機音樂。喇叭調校目前 Chromium 分頁。
+• 撳 ••• → Settings 開獨立設定視窗。General 可以揀搜尋器，預設係 Google。
+  要設為預設瀏覽器，先將整個資料夾放喺固定位置，再撳 Default browser 旁邊嘅
+  Windows，喺系統設定為 HTTP 同 HTTPS 揀 Sable。搬動程式後要再登記。
+• Appearance 可改 OLED、收窄直排分頁同 Expand on hover。收窄之後，滑鼠移入左邊
+  會展開標題，移走就收返，網頁闊度保持不變。首頁 Add site 加網站，Edit sites 改名同排序。
+• Toolbar 可釘選工具，亦可以喺 ••• 各分類撳圖釘。Shortcuts 撳功能後直接按新組合鍵。
+  Esc 取消，Delete 清除，Reset 還原一項。冇快速鍵嘅功能一樣撳得。以下係預設按鍵。
+• 右擊分頁或者按 Ctrl+G 開群組選單，可直接移動、釘選、分組同儲存。Ctrl+S 儲存成組
+  網址，Saved 開副本。左下角 Personal 或 Ctrl+Shift+J 可以建立、改名同切換 Space。
+  各 Space 記住自己嘅分頁同分割位置，一齊用普通視窗嘅登入資料。
+• 撳 New tab 旁邊嘅分割掣或 Ctrl+Shift+D，揀 Add right 或 Add below，再揀已有分頁
+  或 New pane，最多四格。拖分隔線調較大小，格頂 × 只移走嗰格。Exit split 退出分割。
+  普通分頁重開時會還原網址同分割比例，先載入畫面上嘅分頁，表格同播放進度未必保留。
+• 撳引擎掣 → This tab only 揀 Servo 或 Chromium，其他分頁會跟返自己嘅選擇。
+  Browser defaults → Auto 預設用 Chromium，Website rule 可另設單一網站。
+  Turn off Chromium 會影響所有普通分頁。Servo 係實驗版，登入、外掛、影片同遊戲建議用
+  Chromium。轉引擎只會開網址，Cookie 同登入唔會搬過去。有需要可揀 Try in a new tab instead。
+• F10 係可拉大縮細嘅無邊框模式。頂部中央可以拖動視窗，退出後會保留調過嘅位置同大小。
+  F11 全螢幕，移到頂部中央或者按 Esc 離開。分割期間退出 F10 會返回分割畫面。
+• Play 或 Ctrl+Shift+P 用同一個 Sable.exe 開獨立遊戲程序，預設無邊框。只傳網址，
+  可能要再登入。載入成功後會嘗試暫停原本嘅 Chromium 分頁，撳返該分頁可以恢復。
+  想沿用同一個網頁同登入狀態，可揀 ••• → Play and media → In-tab profiles。
+• Split view → Play on the left 可將遊戲放左邊，右邊正常瀏覽。Play 佔一格，
+  撳彈出圖示或 Exit split 可分開。重開瀏覽器唔會自動開獨立遊戲。
+• 遊戲視窗可揀 Focus、AFK 或 Pause。無邊框時移到頂部中央叫出控制列。
+  Settings → Play window 可改 CPU 上限、Auto AFK、靜音同全螢幕。Auto 會為獨立遊戲
+  設前景 75%、背景 25%、AFK 同 Pause 10% 嘅 CPU 上限，亦可手動揀 75%、50%、
+  25% 或 Off。顯示卡同記憶體仍然共用。AFK 或 Pause 期間遊戲可能會斷線。
+• ••• → Play and media → Music player 播放本機音樂。喇叭調校目前 Chromium 分頁。
   Boost 可由 100% 提高到 500%，先由低音量逐步增加。受保護或嵌入式播放器未必支援。
 • 鎖匙圖示開 Bitwarden。核對權限再揀 Download and install，喺外掛內登入。
   如問設為預設可揀 Skip。外掛嘅外部連結要喺彈窗頂部撳一下先開。
@@ -66,26 +81,49 @@ for local bookmarks and history. For more categories, load Sable Transfer in the
 review the export, save the JSON and select Choose file in Sable. Review the counts and choose
 which bookmarks to share before importing. Find saved groups under Ctrl+G and history under Ctrl+H.
 Android accepts Sable Transfer JSON in Library → Import. Keep export files private.
-For sync use ••• → Sync phone and Library → Scan to sync on the same trusted Wi-Fi.
+For sync use ••• → Library and sync → Sync phone and Library → Scan to sync on the same trusted Wi-Fi.
 Verify the address. Codes expire after two minutes and work once. Bookmarks, shared links and
 their deletions sync. Saved groups, history, passwords, cookies and payment data stay outside sync.
 
 Everyday controls
 
-• The left sidebar lists tabs in the active group. Main manages groups. Ctrl+S saves a snapshot.
-  The selected page loads on restart. Other tabs load when opened. Forms and playback can reset.
-• Choose a search provider under the home search field. Google is the default. Use Add site and
-  Edit sites for shortcuts. The pin beside each tool adds or removes it from the top bar.
-• Choose ••• → Keyboard shortcuts, click a command and press the new keys. Esc cancels,
-  Delete clears and Reset restores a command. Restore defaults resets all bindings.
-• Auto uses Chromium unless you pick Servo for a site. On always uses Chromium. Off uses
-  experimental Servo. Use Chromium for sign-ins, video, extensions and web games.
-• F10 toggles a borderless window. Drag the top-center address area to move it or resize from
-  the edges. F11 toggles full screen. Move to the top center or press Esc to leave either view.
-• Play keeps the current Chromium page. Browser takes you back. Ctrl+Shift+A toggles AFK.
-  Games can pause or disconnect while hidden. Isolated Play opens a separate sign-in profile
-  using the same Sable.exe. Only the link transfers into that window.
-• Music player opens local files. Video volume adjusts eligible Chromium players on this tab.
+• Open ••• → Settings for a separate settings window. General controls search and home sites.
+  Google is the default. Keep the extracted folder in a stable location. To use Sable for web
+  links, click Windows beside Default browser. Choose Sable for HTTP and HTTPS in Windows.
+  Repeat this step if you move the executable.
+• Appearance controls OLED and compact tabs. Move over the narrow rail to see titles and
+  away to collapse it. Turn off Expand on hover if you prefer icons alone.
+• Use Toolbar or a pin in a menu category to keep tools handy. Under Shortcuts, click a command
+  and press the new keys. Esc cancels, Delete clears and Reset restores one command.
+  Commands work without shortcuts. These instructions use the default keys.
+• Right-click a tab or press Ctrl+G to group, pin or move tabs. Ctrl+S saves a group snapshot.
+  Open Saved for a copy. Click Personal at the bottom left or press Ctrl+Shift+J to manage
+  Spaces. Each remembers its active tab and split. All regular Spaces share sign-in data.
+• Use the split button beside New tab or press Ctrl+Shift+D. Pick Add right or Add below and
+  choose an existing tab or New pane. Drag dividers to resize up to four panes. The pane's ×
+  keeps its tab open. Exit split returns to one page. On restart, Sable restores addresses
+  and regular splits and loads visible pages. Forms and playback can reset.
+• Click the engine button and use This tab only for Chromium or experimental Servo.
+  Browser defaults → Auto chooses Chromium unless a tab or website rule says otherwise.
+  Turn off Chromium affects every regular tab. Choose Chromium for sign-ins, video, games
+  and extensions. Switching opens the address without cookies or login state. Use Try in a
+  new tab instead when available to keep the current page.
+• F10 toggles a resizable borderless window. Drag the top-center address area or resize from
+  the edges. F10 keeps the adjusted bounds on exit. F11 toggles full screen. Move to the top
+  center or press Esc to leave either view.
+• Play or Ctrl+Shift+P opens a separate process using the same Sable.exe. Its own profile
+  receives the address and may need another sign-in. After loading, Sable tries to suspend
+  the unchanged Chromium source. Select the original tab to resume it. Choose ••• → Play and
+  media → In-tab profiles to stay in the original Chromium page with your existing sign-in.
+• Choose Split view → Play on the left to dock a game beside a normal page. Play uses one
+  pane. Pop it out or choose Exit split to separate the windows. The regular session will
+  never launch a game process by itself.
+• Use Focus, AFK and Pause in the game. Move to the top center to reveal hidden controls.
+  Settings → Play window controls CPU, automatic AFK, mute and full-screen startup.
+  Auto caps the Play process group at 75% foreground, 25% background and 10% in AFK or
+  Pause. Manual choices are 75%, 50%, 25% and Off. GPU and memory stay shared. A hidden
+  or paused game can disconnect. Ctrl+Shift+A toggles AFK.
+• ••• → Play and media → Music player opens local files. Video volume adjusts eligible Chromium players on this tab.
   Both start at 100%. Boost allows up to 500%. Start low. Loud sounds can distort.
 • The key opens Bitwarden. Review permissions before selecting Download and install. Sign in
   directly in the extension. You can skip the default password manager prompt. Autofill and

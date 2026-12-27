@@ -2,7 +2,7 @@
 name = "sable"
 description = "A quiet dual-engine browser for Windows"
 edition = "2021"
-version = "0.3.0"
+version = "0.4.0"
 
 [dependencies]
 windows = { version = "0.62", features = [

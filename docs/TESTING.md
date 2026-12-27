@@ -1,4 +1,4 @@
-# Testing Sable 0.2
+# Testing Sable 0.4 on Windows
 
 The Windows checks below used Windows x64, the installed WebView2 runtime and Servo 0.9.0. The debug browser tests use new profile directories and a loopback HTTP server. The optional profile check only reads files. Every playback fixture contains silence or generated test data.
 
@@ -12,15 +12,22 @@ The Windows checks below used Windows x64, the installed WebView2 runtime and Se
 | Session integrity | Saved groups, restart, lazy load, delayed suspension and resume passed. Tests cover failed file replacement, missing and damaged settings, an invalid session update, interrupted imports, name collisions and replay of a recovery journal. |
 | Import and sync | The real Chromium extension test read synthetic bookmarks, history and a tab group. The Windows host imported and searched six categories without opening a page. Local browser sources stayed unchanged. TLS tests covered wrong credentials, incomplete frames, cancellation, a missing final acknowledgement and a duplicate-free retry. |
 | Extensions | A local manifest action opened, a content script ran, and disabling it stopped the script. A stale empty inventory could not remove the newer action. Removing the extension succeeded. An optional separate run installed the verified Bitwarden build, reached its empty sign-in form and reopened the popup without replacing the active tab. |
-| Windows controls | Vertical tabs, overflow, shortcut customization and pinning passed. F10 retained resizable window geometry. F11 covered the monitor. Escape, the exit control and maximized-window restoration passed. |
+| Window bounds | A resized F10 window kept the same DWM-visible rectangle after restoring the frame. The sample at (757, 342) measured 1046 × 716 pixels before and after. F11, Esc, repeated transitions, maximize and resize from maximized passed. |
+| Default browser | An isolated application hive accepted and removed both URL associations, preserved a different installation and never changed the user's defaults. A shell message with a local link opened a new tab without replacing the previous page. |
+| Tabs and Spaces | Right-click grouping, Unicode names, pinning, saved copies, color, tab moves and removing a Space retained existing pages. The hover rail expanded and closed without changing controller bounds. Two tabs on one host used Chromium and Servo independently. They stayed live during a mixed-engine divider drag. |
+| Splits | Four visible controllers passed bounds and preview checks. Resizing one column preserved the other. Grid, rotation, swap, balancing, fifth-pane rejection, focus, unloading, F10, removal and closing were exercised. A fresh process restored all four URLs, their chosen tab and divider positions. |
+| Settings | The grouped menu opened an owned settings window. Search, hover behavior, scrolling, pins, conflict detection, reassignment, clearing and resetting a shortcut passed. The separate Play settings survived a cold start and refreshed both ways during a game. |
+| Play and browser | Started a separate borderless game from the toolbar, docked it on the left, resized, changed profiles and CPU limits, popped out and reattached the same game. Verified that the paused source resumed. A second direct docking run also verified that closing the main browser detached Play before destroying the parent. |
 | Media | The silent local track exercised play, pause, seek and the 100–500% control. A synthetic Chromium player exercised gain and navigation reset. Node tests include protected and cross-origin media. |
 | Incognito | The runtime confirmed an InPrivate controller before navigation. Private actions did not save a library, preferences, import archive or tab session. The test verified removal of the disposable directory on normal exit. |
 
-The default Rust run passed 39 tests. Two opt-in checks run separately, one for an explicitly selected profile and one for the emulator bridge. All eight Node tests passed. Clippy completed with warnings treated as errors. The browser checks use synthetic pages. They establish the behaviors above without testing every site, third-party sign-in provider or extension API.
+The default Rust run passed 49 tests. Two opt-in checks run separately, one for an explicitly selected profile and one for the emulator bridge. All eight Node tests passed. Clippy completed with warnings treated as errors. The browser checks use synthetic pages. They establish the behaviors above without testing every site, third-party sign-in provider or extension API.
 
 A separate local integration run used the Flow 0.2.2 TSF service with a private instance of Sable's Rich Edit field. Eight English samples in three insertion contexts passed. The test checked the caret, text at the first Enter and queued submission. A Cangjie selection also committed correctly. The external IME test harness and dictionaries are outside this repository.
 
-## Memory and lazy restore
+## Earlier memory and lazy restore baseline
+
+These single-page figures predate multi-pane restore. Each visible split pane can load another document.
 
 One optimized Windows build used an isolated single-instance name so the test could run alongside an existing browser. All four launches ran separately. The test took a private working set sample five seconds after startup and counted which numbered pages the loopback server received.
 
@@ -35,10 +42,14 @@ Both 12-tab launches requested only the previously selected page. The Servo proc
 
 ## Play profiles
 
+The Windows checks queried the actual CPU hard cap and membership of each Play process, including the host. In the mixed run all six belonged to the job and none belonged to the normal browser process set. The hard cap changed from 75% to 25% and back to 75% when focus moved from Play to the address field and back. AFK and Pause produced a 10% cap. Manual settings and Off were verified while a normal page stayed live.
+
 The debug probe samples six processes while [a local canvas page](../tests/motion.html) reports animation callbacks through its title. The first 1.1 seconds after each change are excluded. CPU times are aggregated across those processes.
 
 | Mode | Sample | Reported callbacks | CPU time |
 | --- | ---: | ---: | ---: |
+| Focus, 0.4 | 5.630 s | 2,030 | 1,859.4 ms |
+| AFK, 0.4 | 5.617 s | 0 | 0.0 ms |
 | Focus, run 1 | 5.629 s | 2,030 | 1,750.0 ms |
 | AFK, run 1 | 5.619 s | 0 | 46.9 ms |
 | Focus, run 2 | 5.626 s | 2,030 | 2,734.4 ms |
@@ -60,6 +71,7 @@ pwsh -NoProfile -File ./scripts/PortableTest.ps1 -Stage
 pwsh -NoProfile -File ./scripts/Verify.ps1 -Stage -WindowsOnly
 ```
 
+- `DesktopTest.ps1` includes a cold restart with four local pages and a two-process mixed Play test. The standalone debug flags `--sable-probe --windows-only`, `--sable-probe --panes-only`, `--sable-probe --game-only` and `--sable-probe --features-only` isolate the corresponding cases. Screenshots of the split combine the native frame and WebView2 previews at the measured controller bounds. These are synthetic local pages.
 - `TransferTest.ps1` uses an isolated headless Brave profile. Its fixture grants the optional permissions needed to test the APIs. The shipping extension asks for the selected categories interactively. Pass `-Browser` to choose another compatible executable.
 - `-Stage` writes the package under `target/packaging`. Omit that flag on the build and packaging tests to use `dist`. `PortableTest.ps1` checks the newly launched process and will stop if an existing Incognito window owns the instance lock.
 - `Verify.ps1 -WindowsOnly` compares every ZIP member with the portable directory and writes a SHA-256 file. The verified archive contained 137 files, one Sable executable and the bundled Servo runtime. The Windows executable is unsigned.

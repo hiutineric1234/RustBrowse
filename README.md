@@ -1,8 +1,8 @@
 # Sable
 
-Sable is a native Rust browser for Windows. The start page, vertical tabs and menus need no web renderer. Open a website to start Chromium or the experimental Servo shell. Play a game in the current tab or use a separate sign-in profile. The Android browser shares bookmarks and selected links over a local network.
+Sable is a native Rust browser for Windows. Its start page, vertical tabs and menus need no web renderer. Organize tabs in Spaces, resize up to four live panes and choose a renderer for each tab. Play runs a game in a separate Chromium profile and can dock beside a normal tab. The Android companion shares bookmarks and selected links over a local network.
 
-Windows 版用 Rust 原生介面。左邊直排分頁可以分組同儲存，重開時只載入揀中嘅分頁。首頁可以加網站，工具列可以釘選常用功能。按 **••• → Keyboard shortcuts**，再撳功能同按新組合鍵就可以改快捷鍵。[搬移指南](Transfer%20guide.html) 亦隨 Windows 版附送。
+Windows 版可以分組、儲存分頁、建立 Spaces 同自由調較最多四格分割畫面。撳 **Play** 會獨立開遊戲，想左邊打機、右邊瀏覽就揀 **Split view → Play on the left**。撳 **••• → Settings** 開獨立設定視窗，可以改搜尋器、外觀、效能、遊戲限制、工具列同快捷鍵。[搬移指南](Transfer%20guide.html) 亦隨 Windows 版附送。
 
 ![Sable with vertical tabs, search and editable home shortcuts](docs/windows.png)
 
@@ -11,43 +11,66 @@ Windows 版用 Rust 原生介面。左邊直排分頁可以分組同儲存，重
 Extract the complete Windows ZIP and run `Sable.exe`. Keep the DLL, the `servo` directory, the transfer guide and the optional `Sable Transfer` folder together. Chromium uses the installed [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Close older builds normally before opening this version. The regular profile and the separate Play profile keep their existing data.
 
 - **Home** defaults to Google. Choose the search label to switch to DuckDuckGo, Bing or Brave Search. Use **Add site** to make a shortcut. **Edit sites** changes its name, address and order. These choices stay on the device.
-- **•••** lists tools. Select the pin beside a tool to show it on the top bar, or select it again to remove it. The puzzle icon opens the extensions folder.
-- **Keyboard shortcuts** lets you click a command and press a new combination. Esc cancels, Delete clears and Reset restores one binding. Conflicts are reported before saving. The keys in this guide are defaults.
+- **•••** groups tools into **Tabs and spaces**, **Play and media**, **View**, **Library and sync** and **Extensions**. Pin a tool from a category or from **Settings → Toolbar**. The puzzle icon opens the extension folder.
+- **••• → Settings** opens a separate window. **General** controls search, engine defaults and home shortcuts. **Appearance** covers OLED and compact tab behavior. **Performance** covers memory saver and unloading. **Data and sync** collects import, local history, pairing and extension management.
+- **Settings → General → Default browser → Windows** registers the current executable for this user and opens Windows Default apps. Select Sable for HTTP and HTTPS there. Keep the extracted folder in a stable location. Repeat this step after moving it. To remove the registration, first choose another default browser, then run `Sable.exe --unregister-browser` from that folder.
+- **Settings → Shortcuts** lets you click a command and press a new combination. Esc cancels, Delete clears and Reset restores one binding. Conflicts are reported before saving. Buttons work without shortcuts. The keys in this guide are defaults.
 - **OLED** dims inactive controls, uses black backgrounds and requests dark pages. Sites can choose their own colors. The glass effect uses static gradients and highlights. Android uses a fixed dark theme.
 
 <p align="center">
-  <img src="docs/tools.png" alt="Scrollable tools list with individual pins" width="268">
+  <img src="docs/tools.png" alt="Grouped tools menu and Settings" width="268">
   <img src="docs/shortcuts.png" alt="Keyboard shortcut editor waiting for a new shortcut" width="550">
 </p>
 
-## Tabs and engines
+## Tabs, groups and Spaces
 
-- The left sidebar shows tabs in the current group. Collapse or expand it with the sidebar icon or **Ctrl+Shift+E**. It also compacts automatically on narrow windows.
-- Select the group name in the top left or press **Ctrl+G**. Create a group, move the current tab, or save a copy. **Ctrl+S** saves the current group's web links. Reopening a saved group creates a new copy.
-- **Ctrl+T**, **Ctrl+W** and **Ctrl+Tab** operate on the current group. Middle-click closes a tab. Open tabs, their URLs and the selected tab survive a restart. Unsaved forms, page history and video positions may be lost.
-- **Ctrl+Shift+M** opens engine settings. **On** uses Chromium for all pages. **Off** closes Sable's ordinary Chromium views and uses the bundled experimental Servo shell. A separate Play window remains independent.
-- **Auto** uses Chromium unless you explicitly choose Servo for that exact host. Subdomains have their own choices. Failed Servo starts in Auto fall back to Chromium until you choose Servo again or restart. **Reset site** returns to the default. Imported history and available RAM never decide where a link opens.
-- Routing happens when Sable opens a page. Following a link inside a live page keeps its engine. The app does not switch an active game, video or form in response to memory pressure.
-- Website popups triggered by a user gesture can open a tab in the same group. Sable hands WebView2 the original request so forms and sign-in pages can communicate with the opening tab. Play stays on a single page. Blank popups, common authentication callbacks in popup tabs and links over 4 KiB reopen as empty tabs. Sable never saves or replays a submitted form body in its session file.
-- Memory saver hides inactive Chromium views and requests suspension after 45 seconds, skipping audible pages and the opener of the current popup. **••• → Unload other tabs** keeps their URLs and releases inactive pages. Save work first.
-- Servo is a preview. Use Chromium for accounts and complex websites. Use the outer Sable tab strip for saved sessions. Each Servo shell has its own controls. Sable reads its active address through the Windows accessibility interface and restores the last valid address it observed. Separate inner tabs and uncommitted edits are not a saved session.
+- The sidebar lists tabs in the selected group. Use the sidebar icon or **Ctrl+Shift+E** to collapse it. Move over the compact rail to read titles, then move away to hide them. The website keeps its width. **Settings → Appearance → Expand on hover** controls this behavior.
+- Right-click a tab or choose the group name at the top left (**Ctrl+G**). Pin, move or group an existing tab from the popup. **Ctrl+S** saves the group's links. Opening a saved group creates a copy.
+- Choose **Personal** at the bottom of the rail or press **Ctrl+Shift+J** to create, name and color a Space. Each Space remembers its own tabs, active selection and split. Spaces share the regular profile, including cookies and extensions.
+- **Ctrl+T**, **Ctrl+W** and **Ctrl+Tab** operate on the current group. Middle-click closes a tab. Sable reopens saved addresses and loads visible panes first. Forms, navigation history and playback positions may be lost.
+
+<p align="center">
+  <img src="docs/spaces.png" alt="Moving an existing tab between two spaces" width="387">
+  <img src="docs/tab-engine.png" alt="Choosing an engine just for the current tab" width="340">
+</p>
+
+## Split view
+
+![Four real web views with independently resized dividers](docs/split.png)
+
+1. Choose the split icon beside **New tab**, **••• → Tabs and spaces → Split view** or **Ctrl+Shift+D**.
+2. Pick **Add right** or **Add below**, then choose another open tab in the current Space or **New pane**. Repeat for up to four panes.
+3. Drag a divider. **Grid**, **Rotate**, **Swap** and **Balance** rearrange the panes. Use a pane title to select it. Clicking a Chromium page also selects it and updates the address bar.
+4. Use **×** on a pane header to remove it from the split while keeping the tab. **Exit split** returns to one page. Regular panes and divider positions survive restart. Play can be docked again when needed.
+
+## Engines and compatibility
+
+- Select the engine button or press **Ctrl+Shift+M**. Under **This tab only**, choose **Chromium**, **Servo** or **Use default**. Other tabs keep their choices, even on the same site. A change may reload the page. **Try in a new tab instead**, when available, keeps the original open.
+- **Browser defaults → Auto** starts Chromium for compatibility. A **Website rule** applies to the exact host. **Reset site** clears it. **Chromium by default** ignores website rules and respects individual tab choices. **Turn off Chromium** is global for regular tabs. Select **Auto** to enable Chromium again. The separate Play window has its own runtime.
+- Live links keep the page's engine. Memory pressure never switches a running game, video or form to another renderer. A failed Servo startup can fall back to Chromium while it is enabled.
+- Servo is experimental and uses temporary storage. A renderer switch opens the address without transferring cookies or active logins. Use Chromium for sign-ins, media and extensions. Sable reads the active Servo address through Windows accessibility. Separate inner tabs and uncommitted edits in the Servo shell are outside session restore.
+- A website popup opened from a user gesture can use the original WebView2 request, including forms and communication with its opener. Play keeps clicked links in a temporary stack and restores the game alone. Blank popup pages, common popup sign-in callbacks and links over 4 KiB reopen as empty tabs. Session restore never resubmits a form body.
+- Memory saver requests suspension after 45 seconds for eligible hidden pages. It skips visible split panes, audible pages and the opener of the active popup. **Settings → Performance → Unload background tabs** lets you review before releasing inactive pages. Save work first.
 
 ## Full screen and borderless windows
 
-- **F10** or **••• → Borderless window** hides the frame while keeping a resizable window. Move to the top center and drag the address area to reposition it. Drag an edge to resize. Press F10 or Esc to leave.
-
+- **F10** or **••• → View → Borderless window** hides the frame while keeping a resizable window. Move to the top center and drag the address area to reposition it. Drag an edge to resize. Press F10 or Esc to leave. Sable keeps the visible window bounds after a move or resize. An untouched maximized window returns maximized.
 - On a loaded Chromium page, choose the four-corner icon beside the address or press **F11**. The page fills the current monitor. Press **Esc** or **F11** to return. Move the pointer to the top center to reveal **Exit full screen**. This button also works when an embedded renderer owns the keyboard.
 - In Play, open the profile menu and turn on **Start games in full screen** to enter automatically after opening or restoring a game. This is off by default. Switching manually to AFK or Pause leaves full screen. The game stays loaded.
-- Sable restores the previous window size or maximized state. Changing the site's origin brings the browser controls back. Choosing the normal browser full screen command in Servo hides the Sable frame while the embedded shell keeps its own controls.
+- Changing the site's origin brings the browser controls back. Choosing the normal browser full screen command in Servo hides the Sable frame while the embedded shell keeps its own controls.
 - On Android choose **••• → Full screen**. Use the Back button or gesture to return to the same page. A full-screen video inside a full-screen page exits first.
 
 ## Sable Play
 
-![Play performance profiles](docs/play.png)
+![A separate Play process docked to the left of an ordinary browser page](docs/play-left.png)
 
-Select **Play** or press **Ctrl+Shift+P** on a Chromium tab to keep the same live page, sign-in and game state. Other tabs stay in the browser. Select **Browser** to return. A Servo page needs to reload in Chromium first.
+**Play** or **Ctrl+Shift+P** opens the current web address in its own window, normally borderless. If Play is already running, Sable brings it back without replacing the game. The Play profile has its own cookies and Chromium processes. Sign in separately if needed. It receives the link alone. Once Play loads, Sable tries to suspend the original Chromium page if it is still the selected, unchanged source. Select that tab to resume it.
 
-**••• → Isolated Play** or `Sable.exe --play` uses a second window and a dedicated profile. Moving a URL to this window can require signing in again. Only the address transfers. This window blocks extra windows and does not load regular extensions.
+Choose **Split view → Play on the left** to start or dock Play. The left pane counts toward the four-pane limit. Use the pop-out icon or **Exit split** to return the game to its own window. Closing the browser also lets the game continue separately. **••• → Play and media → In-tab profiles** keeps the original Chromium page and sign-in when that is more important than process isolation.
+
+![Play window settings](docs/settings-play.png)
+
+Choose **Focus**, **AFK** or **Pause** in the game window. In borderless and full screen, move to the top center to reveal the controls. **Settings → Play window** and the game's own controls share CPU and AFK settings. Auto caps the Play process group at 75% when active, 25% in the background and 10% in AFK or Pause. Manual limits are 75%, 50%, 25% and Off. Windows job support is required. Regular tabs and in-tab profiles stay outside this limit.
 
 | Profile | Behavior |
 | --- | --- |
@@ -55,7 +78,7 @@ Select **Play** or press **Ctrl+Shift+P** on a Chromium tab to keep the same liv
 | AFK | Hidden page, low memory target and optional mute. Sable does not explicitly suspend the page. |
 | Pause | Hidden and muted. Requests WebView2 suspension of scripts and animation. |
 
-Use **Ctrl+Shift+A** to toggle AFK. Auto AFK defaults to off. Choose minimization or one or five minutes away from the window. Only automatic AFK switches return to Focus automatically. A game can pause or disconnect when hidden. Running the isolated window alongside the browser costs extra memory because the isolated profile has its own Chromium processes. No system-wide priority or graphics settings are changed.
+Use **Ctrl+Shift+A** to toggle AFK. Auto AFK defaults to off. Choose minimization or one or five minutes away from the window. Only automatic AFK switches return to Focus automatically. A game can pause or disconnect when hidden. Running the isolated window alongside the browser costs extra memory because the isolated profile has its own Chromium processes. GPU, DWM, memory and network resources remain shared. The CPU limit cannot guarantee frame rate or responsiveness.
 
 ## Private browsing
 
@@ -65,7 +88,7 @@ Use **Ctrl+Shift+N** for an Incognito window. A new private tab in the same wind
 
 ![The floating music player, with optional volume boost](docs/music.png)
 
-Choose **••• → Music player** to open local audio files. The queue lasts for this window. **Video volume** adjusts compatible media on the active Chromium page. Both controls start at 100%. Enable **Boost** to raise the limit to 500%. Start low, especially with headphones. Loud audio can distort. Reset returns to 100%. Neither control changes the system mixer.
+Choose **••• → Play and media → Music player** to open local audio files. The queue lasts for this window. **Video volume** adjusts compatible media on the active Chromium page. Both controls start at 100%. Enable **Boost** to raise the limit to 500%. Start low, especially with headphones. Loud audio can distort. Reset returns to 100%. Neither control changes the system mixer.
 
 Start media playback first. Encrypted, cross-origin, site-managed or embedded players may be unavailable. Some pages need a click to unlock Web Audio. Navigation resets the page control. Adjust the level again when a site replaces the player.
 
@@ -104,7 +127,7 @@ Use **Add site** on the start page or **••• → Add to home** on an open p
 
 On Android 9 or later, **••• → Incognito** starts a dedicated process with a fresh WebView directory. Use **End** to discard its tabs and return to your regular page. An interrupted cleanup is retried the next time a private window opens. Older Android releases only offer regular browsing.
 
-1. Connect the PC and phone to the same private network. Select **••• → Sync phone** on Windows.
+1. Connect the PC and phone to the same private network. Select **••• → Library and sync → Sync phone** on Windows.
 2. On Android choose **Library → Scan to sync**, scan the QR code and confirm the PC address. The camera is used only for scanning.
 3. The code expires in two minutes or after a successful connection. Generate a new code for each sync. A firewall, VPN or client isolation can block a connection.
 
