@@ -62,6 +62,8 @@ pub enum Panel {
     Sync,
     Confirm(Mode),
     ConfirmSite(String, Option<Engine>),
+    ConfirmTab(u64, String, Option<Engine>),
+    EngineDefaults,
     Remove(Box<Entry>),
     Discard,
 }
@@ -123,6 +125,7 @@ pub enum Action {
     Dismiss,
     Mode(Mode),
     Site(Option<Engine>),
+    TabEngine(Option<Engine>),
     Show(Panel),
     ExitPanel,
     Bookmark,
@@ -207,7 +210,11 @@ pub enum Event {
     Activate(bool),
 }
 pub struct Tab {
+    // Unlike a view ticket, this identity survives unloading or changing engines.
+    pub id: u64,
     pub group: String,
+    pub engine_choice: Option<Engine>,
+    servo_fallback: bool,
     pub ticket: u64,
     pub opener: Option<u64>,
     pub title: String,
@@ -1449,7 +1456,7 @@ impl App {
                 let will_close = self.tabs.iter().enumerate().any(|(i, t)| {
                     t.ticket != 0
                         && (mode != Mode::Auto || i == self.sel)
-                        && t.engine != Some(self.decision(&t.url, mode).engine)
+                        && t.engine != Some(self.decision_for(t, &t.url, mode).engine)
                 });
                 if will_close {
                     self.set_panel(Panel::Confirm(mode));
@@ -1457,6 +1464,7 @@ impl App {
                     self.route_change(mode, None);
                 }
             }
+            Action::TabEngine(engine) => self.choose_tab_engine(engine, false),
             Action::Site(engine) => {
                 if !self.home() {
                     self.set_panel(Panel::ConfirmSite(host(&self.current().url), engine));
@@ -1476,6 +1484,14 @@ impl App {
                 ) =>
             {
                 self.set_panel(Panel::Sites)
+            }
+            Action::ExitPanel
+                if matches!(
+                    self.panel,
+                    Panel::ConfirmTab(..) | Panel::EngineDefaults | Panel::ConfirmSite(..)
+                ) =>
+            {
+                self.set_panel(Panel::Engines)
             }
             Action::ExitPanel if self.panel == Panel::ResetKeys => self.set_panel(Panel::Keys),
             Action::ExitPanel if self.panel == Panel::Sources => self.set_panel(Panel::Import),
@@ -1662,7 +1678,11 @@ impl App {
                         if i == self.sel && !s.attached() {
                             retry = Some(t.url.clone());
                         }
-                        self.servo_failed.insert(host(&t.url));
+                        if t.engine_choice == Some(Engine::Servo) {
+                            t.servo_fallback = true;
+                        } else {
+                            self.servo_failed.insert(host(&t.url));
+                        }
                         t.fail(e);
                         relayout = true;
                     }
@@ -1681,7 +1701,7 @@ impl App {
             }
         }
         if let Some(url) = retry {
-            if self.prefs.mode == Mode::Auto {
+            if self.prefs.mode != Mode::Lite {
                 self.load(url);
                 self.notice("Servo could not start. Using Chromium.");
             }
@@ -1800,6 +1820,7 @@ impl App {
                                 | Action::Focus
                                 | Action::PlaceEdit(_)
                                 | Action::Submit
+                                | Action::TabEngine(_)
                                 | Action::Mode(_)
                                 | Action::Reload
                         )

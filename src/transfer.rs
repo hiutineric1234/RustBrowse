@@ -626,6 +626,7 @@ impl Archive {
                     url: r.url.clone(),
                     title: r.title.clone(),
                     group: name.clone(),
+                    engine_choice: None,
                 })
                 .collect();
             snapshots.push(Snapshot { name, tabs, active });

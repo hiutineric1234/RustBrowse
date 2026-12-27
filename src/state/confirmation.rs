@@ -116,6 +116,14 @@ impl App {
                 self.set_panel(Panel::Groups(true));
             }
             Panel::Confirm(mode) => self.route_change(mode, None),
+            Panel::ConfirmTab(id, url, engine) => {
+                if self.current().id == id && self.current().url == url {
+                    self.choose_tab_engine(engine, true);
+                } else {
+                    self.set_panel(Panel::Engines);
+                    self.notice("The tab changed. Check the address before switching engines.");
+                }
+            }
             Panel::ConfirmSite(site, engine) => {
                 if !site.is_empty() && host(&self.current().url) == site {
                     self.route_change(Mode::Auto, Some(engine));

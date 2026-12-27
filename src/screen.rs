@@ -5,6 +5,7 @@ use crate::{
     *,
 };
 use std::time::{Duration, Instant};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 mod strip;
 
 pub struct Screen {
@@ -19,6 +20,52 @@ pub struct Screen {
     bounds: RECT,
     pub origin: String,
     pub borderless: bool,
+}
+
+/// GetWindowRect includes invisible resize borders on a framed window.
+/// Sable is per-monitor DPI aware, so both rectangles are in physical pixels.
+pub fn visible_bounds(hwnd: HWND) -> windows::core::Result<RECT> {
+    let mut frame = RECT::default();
+    unsafe {
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut frame as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_err()
+            || frame.right <= frame.left
+            || frame.bottom <= frame.top
+        {
+            GetWindowRect(hwnd, &mut frame)?;
+        }
+    }
+    Ok(frame)
+}
+
+fn fit_visible_bounds(hwnd: HWND, target: RECT) {
+    unsafe {
+        let mut outer = RECT::default();
+        let Ok(frame) = visible_bounds(hwnd) else {
+            return;
+        };
+        if frame == target || GetWindowRect(hwnd, &mut outer).is_err() {
+            return;
+        }
+        let left = target.left + (outer.left - frame.left);
+        let top = target.top + (outer.top - frame.top);
+        let right = target.right + (outer.right - frame.right);
+        let bottom = target.bottom + (outer.bottom - frame.bottom);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            left,
+            top,
+            right - left,
+            bottom - top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
 }
 
 pub fn grip(scale: f32) -> i32 {
@@ -121,9 +168,14 @@ impl Screen {
                     // whole usable screen while allowing the user to resize it.
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                     rect = info.rcWork;
-                } else if let Err(err) = GetWindowRect(hwnd, &mut rect) {
-                    result.restore(hwnd, false);
-                    return Err(err);
+                } else {
+                    match visible_bounds(hwnd) {
+                        Ok(visible) => rect = visible,
+                        Err(err) => {
+                            result.restore(hwnd, false);
+                            return Err(err);
+                        }
+                    }
                 }
             }
             SetWindowLongPtrW(
@@ -149,6 +201,9 @@ impl Screen {
                 result.restore(hwnd, false);
                 return Err(e);
             }
+            if borderless {
+                fit_visible_bounds(hwnd, rect);
+            }
             result.initial_bounds = rect;
             let _ = GetWindowRect(hwnd, &mut result.initial_bounds);
             Ok(result)
@@ -168,11 +223,15 @@ impl Screen {
         // would undo every move and resize the user made while the frame was off.
         // Restore a previous maximize only if that rectangle was left alone.
         let mut current = RECT::default();
-        let keep_bounds = self.borderless
-            && (self.style & WS_MAXIMIZE.0 as isize == 0
-                || (unsafe { GetWindowRect(hwnd, &mut current) }.is_ok()
-                    && current != self.initial_bounds));
-        self.restore(hwnd, keep_bounds);
+        let changed = self.borderless
+            && unsafe { GetWindowRect(hwnd, &mut current) }.is_ok()
+            && current != self.initial_bounds;
+        let shown = changed && !unsafe { IsIconic(hwnd) }.as_bool();
+        let target = shown.then(|| visible_bounds(hwnd).unwrap_or(current));
+        self.restore(hwnd, changed);
+        if let Some(target) = target {
+            fit_visible_bounds(hwnd, target);
+        }
     }
     fn restore(self, hwnd: HWND, keep_bounds: bool) {
         unsafe {

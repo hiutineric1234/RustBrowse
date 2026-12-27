@@ -418,7 +418,7 @@ impl Probe {
             .unwrap_or(0);
         match self.phase {
             220..=229 | 250..=259 => self.popup_probe(a),
-            230..=249 => self.window_modes(a),
+            230..=249 | 2280 | 2380 => self.window_modes(a),
             201 => {
                 event(Action::Go(self.server.clone()));
                 self.advance(202, "Starting Chromium");
@@ -852,13 +852,13 @@ impl Probe {
                 self.advance(154, "Return to first page");
             }
             154 if a.sel == 0 && a.current().live() => {
-                self.normal = Self::window(a);
+                self.normal = screen::visible_bounds(a.hwnd).unwrap();
                 self.ticket = a.current().ticket;
                 Self::key(a, VK_F10.0);
                 self.advance(157, "F10 borderless");
             }
             157 if a.fullscreen.as_ref().is_some_and(|s| s.borderless) => {
-                if self.normal != Self::window(a)
+                if self.normal != screen::visible_bounds(a.hwnd).unwrap()
                     || a.header() != 0
                     || a.rail_width() != 0
                     || !a
@@ -882,14 +882,14 @@ impl Probe {
                 self.advance(159, "Return from F11 to F10");
             }
             159 if a.fullscreen.as_ref().is_some_and(|s| s.borderless)
-                && self.normal == Self::window(a) =>
+                && self.normal == screen::visible_bounds(a.hwnd).unwrap() =>
             {
                 Self::key(a, VK_ESCAPE.0);
                 self.advance(160, "Escape restores window");
             }
             160 if a.fullscreen.is_none()
                 && a.current().ticket == self.ticket
-                && self.normal == Self::window(a)
+                && self.normal == screen::visible_bounds(a.hwnd).unwrap()
                 && a.rail_width() > 0 =>
             {
                 event(Action::Show(Panel::Keys));

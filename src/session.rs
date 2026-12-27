@@ -12,6 +12,8 @@ pub struct Link {
     pub title: String,
     pub url: String,
     pub group: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_choice: Option<crate::model::Engine>,
 }
 impl Link {
     pub fn from_tab(t: &Tab) -> Self {
@@ -24,12 +26,14 @@ impl Link {
                 title: "New tab".into(),
                 url: String::new(),
                 group: t.group.clone(),
+                engine_choice: t.engine_choice,
             };
         }
         Self {
             title: t.title.clone(),
             url: t.url.clone(),
             group: t.group.clone(),
+            engine_choice: t.engine_choice,
         }
     }
 }
@@ -231,6 +235,7 @@ mod tests {
     fn link(name: &str, url: &str) -> Link {
         Link {
             group: name.into(),
+            engine_choice: None,
             url: url.into(),
             title: "閱讀".into(),
         }

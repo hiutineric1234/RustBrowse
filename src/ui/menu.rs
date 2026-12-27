@@ -57,6 +57,14 @@ impl App {
                 Tool::Engines if !compact => {
                     let name = if self.prefs.mode == Mode::Lite {
                         "Servo · Off"
+                    } else if let Some(engine) = self.current().engine_choice {
+                        match engine {
+                            Engine::Chromium => "Chromium",
+                            Engine::Servo if self.current().engine == Some(Engine::Chromium) => {
+                                "Fallback"
+                            }
+                            Engine::Servo => "Servo · Tab",
+                        }
                     } else {
                         self.prefs.mode.label()
                     };

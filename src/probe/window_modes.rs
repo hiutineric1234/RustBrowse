@@ -2,6 +2,29 @@
 use super::*;
 
 impl Probe {
+    fn measure_frame(&mut self, a: &App) {
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+        let mut visible = RECT::default();
+        let mut client = RECT::default();
+        unsafe {
+            let _ = DwmGetWindowAttribute(
+                a.hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&mut visible as *mut RECT).cast(),
+                std::mem::size_of::<RECT>() as u32,
+            );
+            let _ = GetClientRect(a.hwnd, &mut client);
+        }
+        let _ = writeln!(
+            self.log,
+            "{}: outer {:?}, DWM {:?}, client {:?}, web {:?}",
+            self.phase,
+            Self::window(a),
+            visible,
+            client,
+            a.bounds()
+        );
+    }
     pub(super) fn click_control(&mut self, a: &App, action: Action) -> bool {
         let Some(screen) = a.fullscreen.as_ref() else {
             self.end(a, "FAIL missing frameless window");
@@ -78,7 +101,7 @@ impl Probe {
             self.end(a, "FAIL resizing test window");
             return false;
         }
-        self.normal = Self::window(a);
+        self.normal = screen::visible_bounds(a.hwnd).unwrap();
         if self.normal.right - self.normal.left == width
             || self.normal.bottom - self.normal.top == height
         {
@@ -89,7 +112,7 @@ impl Probe {
     }
 
     fn kept_bounds(&mut self, a: &App) -> bool {
-        let actual = Self::window(a);
+        let actual = screen::visible_bounds(a.hwnd).unwrap();
         let ok = actual == self.normal
             && a.current().ticket == self.ticket
             && a.current()
@@ -115,11 +138,16 @@ impl Probe {
         match phase {
             230 if borderless => {
                 if self.change_bounds(a) {
-                    Self::key(a, VK_F10.0);
-                    self.advance(231, "Moved and resized, exiting with F10");
+                    self.advance(2280, "Move and resize the F10 window");
                 }
             }
+            2280 if borderless => {
+                self.measure_frame(a);
+                Self::key(a, VK_F10.0);
+                self.advance(231, "Exit with F10");
+            }
             231 if a.fullscreen.is_none() && self.kept_bounds(a) => {
+                self.measure_frame(a);
                 unsafe {
                     let _ = ShowWindow(a.hwnd, SW_MAXIMIZE);
                 }
@@ -152,6 +180,10 @@ impl Probe {
                 self.advance(238, "Exit the resized window with Esc");
             }
             238 if a.fullscreen.is_none() && self.kept_bounds(a) => {
+                post(a.hwnd, Event::Action(Action::Go(self.server.clone())));
+                self.advance(2380, "Load a persistent URL before the external link");
+            }
+            2380 if a.current().title == "Sable local page" && !a.current().loading => {
                 // A secondary launch sends WM_COPYDATA from another thread.
                 let hwnd = a.hwnd.0 as usize;
                 let url = format!("{}another", self.server);
@@ -169,7 +201,68 @@ impl Probe {
                     "External link opened a new tab and retained the old page",
                 );
             }
-            240 => self.end(a, "PASS"),
+            240 => {
+                post(a.hwnd, Event::Action(Action::Show(Panel::Engines)));
+                self.advance(
+                    241,
+                    "Choose an engine for the second of two tabs on one host",
+                );
+            }
+            241 if a.panel == Panel::Engines => {
+                self.snap(a, "tab-engine");
+                let Some((area, _)) = a
+                    .hits
+                    .iter()
+                    .find(|(_, c)| *c == Action::TabEngine(Some(Engine::Servo)))
+                else {
+                    self.end(a, "FAIL no tab-only Servo choice");
+                    return;
+                };
+                Self::click_area(a.hwnd, *area, a.scale);
+                self.advance(242, "Clicked Servo in the current tab section");
+            }
+            242 if matches!(a.panel, Panel::ConfirmTab(..)) => {
+                post(a.hwnd, Event::Action(Action::Apply));
+                self.advance(243, "Confirm reload of this tab only");
+            }
+            243 if a.in_servo() && a.current().title == "Second local page" => {
+                let stored = session::Session::read(&a.base.join("Session.json")).unwrap();
+                if stored.open.len() != 2
+                    || stored.open[0].engine_choice.is_some()
+                    || stored.open[1].engine_choice != Some(Engine::Servo)
+                    || a.tabs[0].ticket != self.ticket
+                    || a.tabs[0].page.is_none()
+                    || a.prefs.mode != Mode::Auto
+                    || !a.prefs.rules.is_empty()
+                {
+                    self.end(
+                        a,
+                        "FAIL Servo changed the first tab, site rules or browser default",
+                    );
+                    return;
+                }
+                post(a.hwnd, Event::Action(Action::Select(0)));
+                self.advance(
+                    244,
+                    "Same host in Chromium and Servo, only second tab saved a choice",
+                );
+            }
+            244 if a.current().ticket == self.ticket && a.tabs[1].live() => {
+                post(a.hwnd, Event::Action(Action::Select(1)));
+                post(a.hwnd, Event::Action(Action::TabEngine(None)));
+                post(a.hwnd, Event::Action(Action::Apply));
+                self.advance(
+                    245,
+                    "Reset the tab override without disturbing its neighbor",
+                );
+            }
+            245 if a.current().page.is_some()
+                && !a.current().loading
+                && a.current().engine_choice.is_none()
+                && a.tabs[0].ticket == self.ticket =>
+            {
+                self.end(a, "PASS")
+            }
             _ => {}
         }
     }

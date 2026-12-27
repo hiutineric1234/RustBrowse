@@ -9,11 +9,17 @@ impl Tab {
             url: l.url,
             title: l.title,
             group: l.group,
+            engine_choice: l.engine_choice,
             ..Self::home()
         }
     }
     pub(super) fn home() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_TAB: AtomicU64 = AtomicU64::new(1);
         Self {
+            id: NEXT_TAB.fetch_add(1, Ordering::Relaxed),
+            engine_choice: None,
+            servo_fallback: false,
             group: session::DEFAULT.into(),
             ticket: 0,
             opener: None,
@@ -107,9 +113,61 @@ impl App {
             }
         }
     }
-    pub fn decision(&self, url: &str, mode: Mode) -> router::Decision {
+    pub fn decision_for(&self, tab: &Tab, url: &str, mode: Mode) -> router::Decision {
         let site = host(url);
-        router::decide(&self.prefs, mode, &site, self.servo_failed.contains(&site))
+        router::for_tab(
+            &self.prefs,
+            mode,
+            &site,
+            tab.engine_choice,
+            self.servo_failed.contains(&site),
+            tab.servo_fallback,
+        )
+    }
+    pub(super) fn choose_tab_engine(&mut self, choice: Option<Engine>, confirmed: bool) {
+        if self.private || self.isolated {
+            return;
+        }
+        if self.prefs.mode == Mode::Lite && choice == Some(Engine::Chromium) {
+            self.set_panel(Panel::EngineDefaults);
+            self.notice("Chromium is off. Choose Auto to enable it.");
+            return;
+        }
+        let t = self.current();
+        let site = host(&t.url);
+        let next = router::for_tab(
+            &self.prefs,
+            self.prefs.mode,
+            &site,
+            choice,
+            self.servo_failed.contains(&site),
+            false,
+        );
+        let reload = !t.url.is_empty() && t.engine != Some(next.engine);
+        if reload && (!navigable(&t.url) || t.opener.is_some()) {
+            self.notice("Choose an engine on a regular page. This link still needs its opener.");
+            return;
+        }
+        if reload && !confirmed && t.ticket != 0 {
+            self.set_panel(Panel::ConfirmTab(t.id, t.url.clone(), choice));
+            return;
+        }
+        let t = &mut self.tabs[self.sel];
+        t.engine_choice = choice;
+        t.servo_fallback = false;
+        t.why = next.reason;
+        if reload {
+            t.off();
+            self.select(self.sel);
+        } else {
+            self.set_panel(Panel::Page);
+            if self.home() {
+                self.focus_edit();
+            } else {
+                self.focus_web();
+            }
+        }
+        self.store_tabs();
     }
     pub(super) fn load(&mut self, url: String) {
         if !navigable(&url) {
@@ -128,7 +186,7 @@ impl App {
                 reason: "Play uses Chromium for game compatibility.",
             }
         } else {
-            self.decision(&url, self.prefs.mode)
+            self.decision_for(self.current(), &url, self.prefs.mode)
         };
         let engine = choice.engine;
         self.tabs[self.sel].why = choice.reason;
@@ -163,9 +221,13 @@ impl App {
                 match servo::Servo::start(&url, &self.base, self.prefs.oled, self.w, self.h - TOP) {
                     Ok(s) => self.tabs[i].servo = Some(s),
                     Err(e) => {
-                        self.servo_failed.insert(host(&url));
+                        if self.tabs[i].engine_choice == Some(Engine::Servo) {
+                            self.tabs[i].servo_fallback = true;
+                        } else {
+                            self.servo_failed.insert(host(&url));
+                        }
                         self.tabs[i].fail(e);
-                        if self.prefs.mode == Mode::Auto {
+                        if self.prefs.mode != Mode::Lite {
                             self.load(url);
                             self.notice("Servo could not start. Using Chromium.");
                             return;
@@ -252,7 +314,8 @@ impl App {
     pub(super) fn route_change(&mut self, mode: Mode, site: Option<Option<Engine>>) {
         let url = self.current().url.clone();
         let id = host(&url);
-        let switched = self.current().engine == Some(Engine::Servo)
+        let switched = self.current().engine_choice.is_none()
+            && self.current().engine == Some(Engine::Servo)
             && (mode == Mode::Chromium || site == Some(Some(Engine::Chromium)));
         if let Some(engine) = site {
             self.prefs.set_rule(&id, engine);
@@ -270,8 +333,10 @@ impl App {
             self.pending_windows.clear();
             self.starting = false;
         }
-        let choice = self.decision(&url, mode);
-        for (index, t) in self.tabs.iter_mut().enumerate() {
+        for index in 0..self.tabs.len() {
+            let t = &self.tabs[index];
+            let choice = self.decision_for(t, &t.url, mode);
+            let t = &mut self.tabs[index];
             if t.url == "about:blank" && mode == Mode::Lite {
                 t.off();
                 t.url.clear();
@@ -281,20 +346,14 @@ impl App {
             if t.url.is_empty() {
                 continue;
             }
-            // A site override applies to this host. Other pages keep running.
-            if site.is_some() && host(&t.url) != id {
+            // A site rule affects this page and future navigations, not another live tab.
+            if site.is_some() && index != self.sel {
                 continue;
             }
             if mode == Mode::Auto && index != self.sel && site.is_none() {
                 continue;
             }
-            let engine = if index == self.sel || site.is_some() {
-                choice.engine
-            } else if mode == Mode::Lite {
-                Engine::Servo
-            } else {
-                Engine::Chromium
-            };
+            let engine = choice.engine;
             if t.engine != Some(engine) {
                 t.off();
                 t.engine = Some(engine);

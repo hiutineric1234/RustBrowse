@@ -170,6 +170,7 @@ impl App {
                 Panel::Library(tabs) => self.library_ui(&mut p, tabs),
                 Panel::Sync => self.sync_ui(&mut p),
                 Panel::Engines => self.engines_ui(&mut p),
+                Panel::EngineDefaults => self.engine_defaults_ui(&mut p),
                 Panel::Extensions => self.extensions_ui(&mut p),
                 Panel::Search => self.search_ui(&mut p),
                 Panel::Keys => self.keys_ui(&mut p),
@@ -1320,6 +1321,141 @@ impl App {
     }
     fn engines_ui(&mut self, p: &mut Canvas) {
         let (x, y, w) = self.heading(p, "Browser engine");
+        let actual = self.current().engine.unwrap_or_else(|| {
+            self.decision_for(self.current(), &self.current().url, self.prefs.mode)
+                .engine
+        });
+        let pinned = self.current().engine_choice;
+        let key = host(&self.current().url);
+        let rule = self.prefs.rules.get(&key).copied();
+        p.text(
+            bx(x + w - 200, y + 5, 200, 38),
+            &format!(
+                "{}  ·  {}",
+                if self.home() { "Next page" } else { "In use" },
+                actual.label()
+            ),
+            14,
+            true,
+            MINT,
+            true,
+        );
+        let choices = [
+            ("Use default", None),
+            ("Chromium", Some(Engine::Chromium)),
+            ("Servo", Some(Engine::Servo)),
+        ];
+        let step = (w - 12) / 3;
+        let r = bx(x, y + 60, w, 125);
+        p.glass(r, 16, if self.prefs.oled { 0x0c1917 } else { 0x142822 });
+        p.icon("window", x + 27, y + 85, MINT);
+        p.text(
+            bx(x + 48, y + 72, w - 72, 26),
+            "This tab only",
+            17,
+            true,
+            MINT,
+            false,
+        );
+        let note = if self.prefs.mode == Mode::Lite {
+            "Chromium is off for the browser. Choose Auto in Browser defaults to enable it."
+        } else if self.current().engine == Some(Engine::Chromium) && pinned == Some(Engine::Servo) {
+            "Servo could not start. Choose Servo to retry this tab."
+        } else {
+            "Keep this choice when switching pages and after a restart. Other tabs stay unchanged."
+        };
+        p.text(
+            bx(x + 18, y + 99, w - 36, 22),
+            note,
+            13,
+            false,
+            0xc2d8d2,
+            false,
+        );
+        for (i, (label, choice)) in choices.into_iter().enumerate() {
+            self.btn(
+                p,
+                bx(x + 12 + step * i as i32, y + 132, step - 11, 40),
+                label,
+                Action::TabEngine(choice),
+                if pinned == choice { 1 } else { 0 },
+            );
+        }
+        let subtitle = if key.is_empty() {
+            "Website rule".to_string()
+        } else {
+            format!("Website rule    ·    {key}")
+        };
+        p.text(
+            bx(x + 1, y + 202, w, 26),
+            &subtitle,
+            16,
+            true,
+            self.fg(),
+            false,
+        );
+        if !key.is_empty() {
+            let note = if pinned.is_some() {
+                "This tab has its own choice. Site rules apply to other new pages in Auto."
+            } else {
+                "Remember this host in Auto. A tab's own choice takes priority."
+            };
+            p.text(bx(x + 1, y + 227, w - 2, 23), note, 13, false, SOFT, false);
+            for (i, (label, choice)) in choices.into_iter().enumerate() {
+                self.btn(
+                    p,
+                    bx(x + (step + 6) * i as i32, y + 260, step, 37),
+                    if choice.is_none() {
+                        "Reset site"
+                    } else {
+                        label
+                    },
+                    Action::Site(choice),
+                    if rule == choice { 2 } else { 0 },
+                );
+            }
+        } else {
+            p.text(
+                bx(x, y + 231, w, 28),
+                "Open a website to set a rule for its host.",
+                14,
+                false,
+                SOFT,
+                false,
+            );
+        }
+        p.fill(bx(x, y + 316, w, 1), STROKE);
+        let defaults = bx(x, y + 330, w, 60);
+        let hot = self.target(defaults, Action::Show(Panel::EngineDefaults));
+        p.glass(defaults, 13, if hot { HOT } else { CARD });
+        p.text(
+            bx(x + 18, defaults.y + 5, w - 220, 25),
+            "Browser defaults",
+            15,
+            true,
+            self.fg(),
+            false,
+        );
+        p.text(
+            bx(x + 18, defaults.y + 30, w - 160, 19),
+            "Change the default engine or turn Chromium off for all tabs.",
+            13,
+            false,
+            SOFT,
+            false,
+        );
+        p.text(
+            bx(x + w - 135, defaults.y, 90, 60),
+            self.prefs.mode.label(),
+            14,
+            true,
+            MINT,
+            true,
+        );
+        p.icon("forward", x + w - 24, defaults.cy(), MINT);
+    }
+    fn engine_defaults_ui(&mut self, p: &mut Canvas) {
+        let (x, y, w) = self.heading(p, "Browser defaults");
         let status = if self.starting_label() {
             "Chromium starting"
         } else if self.chromium_pids.is_empty() {
@@ -1350,8 +1486,8 @@ impl App {
             ),
             (
                 Mode::Chromium,
-                "On  ·  Chromium only",
-                "Use Microsoft Edge WebView2 for all web pages.",
+                "On  ·  Chromium by default",
+                "Use Chromium except on tabs with their own engine choice.",
             ),
         ];
         for (i, (m, title, desc)) in options.into_iter().enumerate() {
@@ -1398,61 +1534,13 @@ impl App {
                 false,
             );
         }
-        if !self.home() {
-            let key = host(&self.current().url);
-            let decision = self.decision(&self.current().url, Mode::Auto);
-            let active_auto = self.prefs.mode == Mode::Auto && self.current().engine.is_some();
-            let why = if active_auto && !self.current().why.is_empty() {
-                self.current().why
-            } else {
-                decision.reason
-            };
-            let engine = if active_auto {
-                self.current().engine.unwrap()
-            } else {
-                decision.engine
-            };
-            p.text(
-                bx(x, y + 271, w, 24),
-                &format!("Auto  ·  {}   /   {}", key, engine.label()),
-                14,
-                true,
-                self.fg(),
-                false,
-            );
-            p.text(bx(x, y + 295, w, 21), why, 13, false, SOFT, false);
-            let rule = self.prefs.rules.get(&host(&self.current().url)).copied();
-            let reset = if self.prefs.prefer_chromium.contains(&key) || rule.is_some() {
-                "Reset site"
-            } else {
-                "Default"
-            };
-            for (i, (label, to)) in [
-                (reset, None),
-                ("Servo", Some(Engine::Servo)),
-                ("Chromium", Some(Engine::Chromium)),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                self.btn(
-                    p,
-                    bx(x + (w / 3 + 3) * i as i32, y + 324, w / 3 - 6, 38),
-                    label,
-                    Action::Site(to),
-                    if rule == to { 2 } else { 0 },
-                );
-            }
-        } else {
-            p.text(
-                bx(x, y + 274, w, 50),
-                "Open a website to remember an engine for that site in Auto.",
-                14,
-                false,
-                SOFT,
-                true,
-            );
-        }
+        self.btn(
+            p,
+            bx(x, y + 288, w, 44),
+            "Back to tab and website settings",
+            Action::Show(Panel::Engines),
+            2,
+        );
     }
     fn starting_label(&self) -> bool {
         self.tabs
@@ -1636,8 +1724,9 @@ impl App {
     }
     fn confirm_ui(&mut self, p: &mut Canvas, panel: Panel) {
         let (title,desc,detail,button)=match panel{
+            Panel::ConfirmTab(_,url,_)=>("Reload only this tab?".into(),"Unsaved work on this page may be lost. Other tabs will keep running.", format!("{}   ·   No changes to the site's default engine",host(&url)), "Reload tab"),
             Panel::Confirm(m)=>(format!("Switch to {}?",m.label()),"Pages using a different engine will reload. Unsaved form changes may be lost.","Other tabs keep their last saved URL and reload when selected.".into(),"Switch"),
-            Panel::ConfirmSite(site,which)=>("Change this site’s engine?".into(),"This switches to Auto. Affected pages reload and unsaved changes may be lost.",format!("{}  ·  {}",site,which.map(|e|e.label()).unwrap_or("Default")),"Apply"),
+            Panel::ConfirmSite(site,which)=>("Change this site’s engine?".into(),"This enables Auto. The current tab may reload and lose unsaved changes.",format!("{}  ·  {}",site,which.map(|e|e.label()).unwrap_or("Default")),"Apply"),
             Panel::LaunchPlay if self.home()=>("Open Isolated Play?".into(),"This opens a separate window with its own login and no extensions.","It can reopen your last isolated game.".into(),"Open"),
             Panel::LaunchPlay=>("Move to Isolated Play?".into(),"A separate login is used. Unloading this tab may lose unsaved progress.",format!("Only the URL is transferred   ·   {}",host(&self.current().url)),"Open"),
             Panel::ReloadForPlay=>("Reload in Chromium?".into(),"This tab uses Servo. Reloading may lose unsaved progress or form data.","Other tabs and your engine preference stay the same.".into(),"Reload"),

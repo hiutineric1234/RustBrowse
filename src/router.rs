@@ -41,6 +41,26 @@ pub fn decide(p: &Prefs, mode: Mode, site: &str, servo_failed: bool) -> Decision
     }
 }
 
+/// A per-tab choice never edits site rules. Chromium Off remains a hard
+/// switch, even when reopening saved tabs with a Chromium preference.
+pub fn for_tab(
+    p: &Prefs,
+    mode: Mode,
+    site: &str,
+    choice: Option<Engine>,
+    site_failed: bool,
+    tab_failed: bool,
+) -> Decision {
+    match (mode, choice) {
+        (Mode::Lite, _) | (_, None) => decide(p, mode, site, site_failed),
+        (_, Some(Engine::Chromium)) => chromium("Chromium is selected just for this tab."),
+        (_, Some(Engine::Servo)) if tab_failed => {
+            chromium("Servo could not start. Select Servo to retry in this tab.")
+        }
+        (_, Some(Engine::Servo)) => servo("Servo is selected just for this tab."),
+    }
+}
+
 impl Prefs {
     pub fn prefer_after_switch(&mut self, url: &str) {
         let site = host(url);
@@ -70,6 +90,38 @@ mod tests {
     use super::*;
     fn auto(p: &Prefs, url: &str, failed: bool) -> Engine {
         decide(p, Mode::Auto, &host(url), failed).engine
+    }
+    #[test]
+    fn independent_tabs_override_same_site_without_leaking_a_failed_start() {
+        let mut prefs = Prefs::default();
+        let site = "media.example";
+        prefs.set_rule(site, Some(Engine::Chromium));
+        let engine =
+            |choice, mode, failed| for_tab(&prefs, mode, site, choice, false, failed).engine;
+        for mode in [Mode::Auto, Mode::Chromium] {
+            assert_eq!(engine(Some(Engine::Servo), mode, false), Engine::Servo);
+            assert_eq!(engine(Some(Engine::Servo), mode, true), Engine::Chromium);
+            assert_eq!(engine(None, mode, false), Engine::Chromium);
+            assert_eq!(engine(Some(Engine::Servo), mode, false), Engine::Servo);
+        }
+        assert_eq!(
+            engine(Some(Engine::Chromium), Mode::Lite, false),
+            Engine::Servo
+        );
+        prefs.set_rule(site, Some(Engine::Servo));
+        assert_eq!(
+            for_tab(
+                &prefs,
+                Mode::Auto,
+                site,
+                Some(Engine::Chromium),
+                false,
+                false
+            )
+            .engine,
+            Engine::Chromium
+        );
+        assert_eq!(prefs.rules[site], Engine::Servo);
     }
     #[test]
     fn auto_never_guesses_compatibility_from_host_path_or_free_ram() {
