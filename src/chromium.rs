@@ -796,6 +796,25 @@ impl Page {
         }
         Ok(())
     }
+    // DirectComposition content can be absent from GetDC on a noninteractive desktop.
+    // Only the isolated local regression pages use this in-process preview.
+    pub fn test_preview(&self, path: &Path) -> WinResult<()> {
+        use windows::Win32::{System::Com::*, UI::Shell::SHCreateStreamOnFileEx};
+        unsafe {
+            let stream = SHCreateStreamOnFileEx(
+                &HSTRING::from(path.as_os_str()),
+                (STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE).0,
+                0,
+                true,
+                None,
+            )?;
+            self.core.CapturePreview(
+                COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                &stream,
+                &CapturePreviewCompletedHandler::create(Box::new(|hr| hr)),
+            )
+        }
+    }
     pub fn test_process_ids(&self) -> WinResult<Vec<u32>> {
         unsafe {
             let env = self.core.cast::<ICoreWebView2_2>()?.Environment()?;

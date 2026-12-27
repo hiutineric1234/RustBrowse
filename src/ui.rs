@@ -3,6 +3,7 @@ mod floating;
 mod home;
 mod menu;
 mod organizer;
+mod panes;
 mod preferences;
 mod rail;
 use crate::player::Profile;
@@ -93,7 +94,8 @@ impl App {
         if self.minimized {
             return;
         }
-        let live = self.panel.shows_page() && self.current().live() && !self.resting();
+        let live =
+            self.splitting() || self.panel.shows_page() && self.current().live() && !self.resting();
         let mut bounds = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut bounds);
@@ -200,6 +202,9 @@ impl App {
             tabs.below(self.header());
             self.rail_ui(&mut tabs);
         }
+        if let Some(plan) = self.split_plan() {
+            self.paint_split(dc, plan);
+        }
     }
     fn header_ui(&mut self, p: &mut Canvas) {
         let w = self.w;
@@ -247,7 +252,7 @@ impl App {
         }
         p.fill(bx(140, 15, 1, 18), STROKE);
         self.tools_header(p);
-        if self.in_servo() && self.panel.shows_page() {
+        if self.in_servo() && !self.splitting() && self.panel.shows_page() {
             return;
         }
         p.band(
@@ -312,10 +317,11 @@ impl App {
         } else {
             self.address_rect()
         };
-        let active = unsafe { GetFocus() } == self.edit && (!self.home() || self.top_edit);
+        let active = unsafe { GetFocus() } == self.edit
+            && (!self.home() || self.top_edit || self.splitting());
         let hover = self.target(rect, Action::PlaceEdit(true));
         p.field(rect, 13, self.field(), active || hover);
-        if self.home() && !self.top_edit {
+        if self.home() && !self.top_edit && !self.splitting() {
             p.logo(rect.x + 20, 72, 8, self.field(), MINT);
             p.text(
                 bx(rect.x + 39, rect.y, rect.w - 70, rect.h),

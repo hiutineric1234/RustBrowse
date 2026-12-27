@@ -20,6 +20,7 @@ mod home;
 mod navigation;
 mod organize;
 pub use organize::Organize;
+mod panes;
 mod playback;
 
 pub const TOP: i32 = 48;
@@ -55,6 +56,7 @@ pub enum Panel {
     RemoveExt(String),
     Groups(bool),
     Spaces,
+    Split,
     EditSpace(Option<u32>),
     RemoveSpace(u32),
     CloseGroup(String),
@@ -104,6 +106,7 @@ pub enum Action {
     MoveSite(usize, i32),
     SitePage(i32),
     Organize(Organize),
+    Split(split::Command),
     NewGroup,
     SaveGroup,
     ChooseExtension,
@@ -206,6 +209,7 @@ pub enum Event {
     Preference(Action),
     PageFocus(u64),
     RailPeek(bool),
+    SplitChanged,
     Title(u64, String),
     Loading(u64, u64),
     Loaded(u64, u64, bool),
@@ -288,6 +292,9 @@ pub struct App {
     pub extension_selected: Option<String>,
     pub saved: Vec<Snapshot>,
     pub spaces: Vec<session::Space>,
+    pub splits: split::Layouts,
+    pub split_axis: split::Axis,
+    pub drag: Option<split::Drag>,
     pub organizing_tab: Option<u64>,
     pub pending_color: u8,
     pub previous: Session,
@@ -408,6 +415,13 @@ impl App {
             extension_selected: None,
             saved: previous.saved.clone(),
             spaces: previous.spaces.clone(),
+            splits: if play || private {
+                Default::default()
+            } else {
+                panes::restore(&previous.layouts, &tabs)
+            },
+            split_axis: Default::default(),
+            drag: None,
             organizing_tab: None,
             pending_color: 0,
             previous,
@@ -474,6 +488,7 @@ impl App {
             open: self.tabs.iter().map(Link::from_tab).collect(),
             active: self.sel,
             spaces: self.spaces.clone(),
+            layouts: panes::save(&self.splits, &self.tabs),
             saved: self.saved.clone(),
         }
     }
@@ -529,7 +544,7 @@ impl App {
             0
         } else if self.player.is_some() {
             60
-        } else if self.in_servo() && self.panel.shows_page() {
+        } else if self.in_servo() && !self.splitting() && self.panel.shows_page() {
             TOP
         } else {
             HEADER
@@ -574,7 +589,7 @@ impl App {
         if self.player.is_some() && (!self.home() || self.top_edit) {
             return bx(227, 10, self.w - 399, 40);
         }
-        if self.home() && self.top_edit {
+        if self.home() && (self.top_edit || self.splitting()) {
             return bx(167, TOP + 4, self.w - 260, 39);
         }
         self.search_rect()
@@ -657,13 +672,19 @@ impl App {
                 player.update(self.active, self.minimized, Instant::now());
             }
             self.apply_game_budget();
+            self.trim_splits();
+            let split = self.split_plan();
             let show = !self.minimized && self.panel.shows_page() && !self.resting();
             let groups = self.panel.uses_edit();
-            let cover_home = self.panel.floating() && self.home() && !self.top_edit;
-            let need_edit = (show && !cover_home && self.fullscreen.is_none() && !self.in_servo())
+            let cover_home =
+                self.panel.floating() && self.home() && !self.top_edit && !self.splitting();
+            let need_edit = (show
+                && !cover_home
+                && self.fullscreen.is_none()
+                && (!self.in_servo() || self.splitting()))
                 || (groups && !self.minimized);
             if need_edit {
-                let center = self.home() && !groups && !self.top_edit;
+                let center = self.home() && !groups && !self.top_edit && !self.splitting();
                 let size = ((if center { 17. } else { 15. }) * self.scale).round() as i32;
                 if size != self.font_size {
                     let f = paint::font(size, false);
@@ -721,7 +742,14 @@ impl App {
             let mut failed_pause = false;
             let mut failed_mute = false;
             for (index, t) in self.tabs.iter_mut().enumerate() {
-                let visible = show && index == self.sel;
+                let rect = split.as_ref().and_then(|layout| layout.content(t.id));
+                let visible = show
+                    && if split.is_some() {
+                        rect.is_some()
+                    } else {
+                        index == self.sel
+                    };
+                let bounds = rect.map_or(bounds, |area| area.pixels(self.scale));
                 if visible {
                     t.hidden = None
                 } else if t.live() && t.hidden.is_none() {
@@ -1301,6 +1329,7 @@ impl App {
             }
             Action::Submit if self.panel.site_form() => self.save_site_form(),
             Action::Organize(op) => self.organize(op),
+            Action::Split(cmd) => self.split_command(cmd),
             Action::NewGroup => self.create_group(),
             Action::SaveGroup => self.save_group(),
             Action::MoveGroup(group) => {
@@ -1324,7 +1353,7 @@ impl App {
                 self.load(url);
             }
             Action::Focus | Action::PlaceEdit(_) => {
-                if self.in_servo() {
+                if self.in_servo() && !self.splitting() {
                     self.new_tab();
                 }
                 let select_all = a == Action::Focus;
@@ -1541,6 +1570,7 @@ impl App {
                     Panel::Sources => self.sources.len(),
                     Panel::Extensions => self.extensions.len(),
                     Panel::Sites => self.prefs.sites.len(),
+                    Panel::Split => self.split_candidates().len(),
                     Panel::Spaces => self.spaces.len(),
                     Panel::Groups(true) => self.saved.len(),
                     Panel::Groups(false) => self.groups().len(),
@@ -1563,6 +1593,9 @@ impl App {
         self.refresh();
     }
     pub fn rows(&self) -> usize {
+        if self.panel == Panel::Split {
+            return self.split_rows();
+        }
         if self.panel.organizer() {
             return self.organizer_rows();
         }
@@ -1784,10 +1817,12 @@ impl App {
                     &event,
                     Event::WindowClosed(_)
                         | Event::Restore
+                        | Event::SplitChanged
                         | Event::Action(
                             Action::Play
                                 | Action::New
                                 | Action::Organize(_)
+                                | Action::Split(_)
                                 | Action::NewGroup
                                 | Action::Close(_)
                                 | Action::CloseCurrent
@@ -1810,6 +1845,7 @@ impl App {
                         )
                 );
         match event {
+            Event::SplitChanged => {}
             Event::Preference(action) => self.setting_action(action),
             Event::RailPeek(open) => {
                 let open = open
@@ -1823,10 +1859,13 @@ impl App {
                 }
             }
             Event::PageFocus(ticket) => {
+                self.focus_pane(ticket);
                 // A renderer is a separate child window. Pointer messages over
                 // its surface never reach the browser's own WM_LBUTTONDOWN.
                 if self.current().ticket == ticket
-                    && (self.panel.engine_menu() || self.panel.organizer())
+                    && (self.panel.engine_menu()
+                        || self.panel.organizer()
+                        || self.panel == Panel::Split)
                 {
                     self.set_panel(Panel::Page);
                     self.focus_web();

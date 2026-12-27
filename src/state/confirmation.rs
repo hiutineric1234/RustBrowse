@@ -124,8 +124,10 @@ impl App {
             Panel::Discard => {
                 let mut n = 0;
                 let opener = self.current().opener;
+                let split = self.splits.get(&self.current().space);
                 for (i, t) in self.tabs.iter_mut().enumerate() {
                     if i != self.sel
+                        && !split.is_some_and(|tree| tree.contains(split::Pane::Tab(t.id)))
                         && t.ticket != 0
                         && opener != Some(t.ticket)
                         && t.url != "about:blank"

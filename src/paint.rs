@@ -84,6 +84,7 @@ pub struct Canvas {
     wd: i32,
     ht: i32,
     clip_top: i32,
+    origin: (i32, i32),
     fonts: BTreeMap<(i32, bool), HFONT>,
 }
 impl Drop for Canvas {
@@ -92,8 +93,8 @@ impl Drop for Canvas {
             GdipDeleteGraphics(self.g);
             let _ = BitBlt(
                 self.target,
-                0,
-                self.clip_top,
+                self.origin.0,
+                self.origin.1 + self.clip_top,
                 self.wd,
                 self.ht - self.clip_top,
                 Some(self.dc),
@@ -132,9 +133,22 @@ impl Canvas {
                 wd,
                 ht,
                 clip_top: 0,
+                origin: (0, 0),
                 fonts: BTreeMap::new(),
             }
         }
+    }
+    /// A small back buffer at a logical offset, e.g. one split caption.
+    pub fn region(dc: HDC, r: Area, scale: f32) -> Self {
+        let rect = r.pixels(scale);
+        let mut p = Self::new(
+            dc,
+            (rect.right - rect.left).max(1),
+            (rect.bottom - rect.top).max(1),
+            scale,
+        );
+        p.origin = (rect.left, rect.top);
+        p
     }
     pub fn below(&mut self, y: i32) {
         self.clip_top = ((y as f32 * self.scale).round() as i32).clamp(0, self.ht);
@@ -573,6 +587,14 @@ impl Canvas {
                     line(&[(xx + 3, dy), (8, dy)]);
                     self.arc((x + xx, y + dy), 2, 0., 360., c, 1.65);
                 }
+            }
+            "split" => {
+                line(&[(-8, -7), (8, -7), (8, 7), (-8, 7), (-8, -7)]);
+                line(&[(0, -7), (0, 7)]);
+            }
+            "split-down" => {
+                line(&[(-8, -7), (8, -7), (8, 7), (-8, 7), (-8, -7)]);
+                line(&[(-8, 0), (8, 0)]);
             }
             "spaces" => {
                 line(&[(-8, -3), (0, -8), (8, -3), (0, 2), (-8, -3)]);

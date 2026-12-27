@@ -26,7 +26,8 @@ impl Panel {
             || self.organizer()
             || matches!(
                 self,
-                Self::Tools
+                Self::Split
+                    | Self::Tools
                     | Self::Category(_)
                     | Self::Addons
                     | Self::Music
@@ -372,13 +373,15 @@ impl App {
             }
             return;
         }
-        let top = if self.panel.engine_menu() || self.panel.organizer() {
-            state::TOP + 5
-        } else {
-            self.header() + 7
-        };
+        let top =
+            if self.panel.engine_menu() || self.panel.organizer() || self.panel == Panel::Split {
+                state::TOP + 5
+            } else {
+                self.header() + 7
+            };
         let (w, h) = match self.panel {
             _ if self.panel.organizer() => (436, self.organizer_height()),
+            Panel::Split => (422, self.split_menu_height()),
             Panel::Engines => (390, 345),
             Panel::SiteRules | Panel::EngineDefaults => (390, 303),
             Panel::ConfirmTab(..) => (410, 245),
@@ -391,7 +394,7 @@ impl App {
         };
         let h = h.min(self.h - top - 11);
         let w = w.min(self.w - 24);
-        let right = if self.panel.organizer() {
+        let right = if self.panel.organizer() || self.panel == Panel::Split {
             w + 12
         } else if self.panel.engine_menu() {
             self.hits

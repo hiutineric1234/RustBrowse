@@ -52,7 +52,30 @@ impl App {
         };
         p.fill(bx(0, top, w, bottom - top + 2), base);
         p.fill(bx(w - 1, top, 1, bottom - top + 2), STROKE);
-        let r = bx(9, top + 12, w - 18, 37);
+        let split = !narrow && !self.private;
+        let r = bx(9, top + 12, w - 18 - if split { 44 } else { 0 }, 37);
+        if split {
+            let toggle = bx(w - 46, top + 12, 37, 37);
+            let hot = self.target(toggle, Action::Show(Panel::Split));
+            let on = self.splitting() || self.panel == Panel::Split;
+            p.glass(
+                toggle,
+                10,
+                if hot {
+                    HOT
+                } else if on {
+                    TINT
+                } else {
+                    self.field()
+                },
+            );
+            p.icon(
+                "split",
+                toggle.mid(),
+                toggle.cy(),
+                if on { MINT } else { SOFT },
+            );
+        }
         let new = self.target(r, Action::New);
         p.glass(
             r,
@@ -68,7 +91,7 @@ impl App {
         p.icon("new", r.x + 19, r.cy(), ink);
         if !narrow {
             p.text(
-                bx(r.x + 37, r.y, r.w - 93, r.h),
+                bx(r.x + 37, r.y, r.w - if r.w >= 156 { 93 } else { 42 }, r.h),
                 "New tab",
                 14,
                 true,
@@ -78,7 +101,7 @@ impl App {
             if let Some(cmd) = crate::commands::COMMANDS.iter().find(|cmd| cmd.id == "new") {
                 if let Some(key) = self.prefs.binding(cmd) {
                     let label = key.label().replace(" + ", " ");
-                    if label.len() <= 7 {
+                    if r.w >= 156 && label.len() <= 7 {
                         p.text(
                             bx(r.x + r.w - 56, r.y, 51, r.h),
                             &label,
@@ -156,6 +179,12 @@ impl App {
             }
             if active {
                 p.rounded(bx(2, a.y + 8, 3, 22), 2, ink);
+            } else if self.splitting()
+                && self
+                    .split_tree()
+                    .is_some_and(|t| t.contains(crate::split::Pane::Tab(self.tabs[index].id)))
+            {
+                p.rounded(bx(2, a.y + 13, 3, 12), 2, SOFT);
             }
             let t = &self.tabs[index];
             let (cx, cy) = (a.x + 20, a.cy());

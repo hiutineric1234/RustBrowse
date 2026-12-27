@@ -213,6 +213,13 @@ impl App {
             self.layout();
             return;
         }
+        self.start_view(i, url, engine);
+        self.update_address();
+        self.layout();
+    }
+    /// Opening another visible pane must not focus it or change the
+    /// foreground tab's engine, group, audio or navigation history.
+    pub(super) fn start_view(&mut self, i: usize, url: String, engine: Engine) {
         self.tabs[i].off();
         self.serial += 1;
         let id = self.serial;
@@ -222,7 +229,6 @@ impl App {
         t.title = host(&url);
         t.loading = true;
         t.engine = Some(engine);
-        self.update_address();
         match engine {
             Engine::Chromium => self.init_edge(id),
             Engine::Servo => {
@@ -236,21 +242,21 @@ impl App {
                         }
                         self.tabs[i].fail(e);
                         if self.prefs.mode != Mode::Lite {
-                            self.load(url);
+                            self.tabs[i].why = "Servo could not start. Using Chromium.";
+                            self.start_view(i, url, Engine::Chromium);
                             self.notice("Servo could not start. Using Chromium.");
-                            return;
                         }
                     }
                 }
             }
         }
-        self.layout();
     }
     pub(super) fn select(&mut self, i: usize) {
         if i >= self.tabs.len() {
             return;
         }
         self.set_full(false);
+        self.select_in_split(i);
         if self.current().space != self.tabs[i].space || self.current().group != self.tabs[i].group
         {
             self.first = 0;
@@ -273,6 +279,7 @@ impl App {
         } else {
             self.focus_web()
         }
+        self.restore_visible_panes();
         self.layout();
     }
     pub(super) fn new_tab(&mut self) {
@@ -295,6 +302,16 @@ impl App {
         let space = self.current().space;
         let previous = self.current().group.clone();
         let opener = self.tabs[i].opener;
+        let pane_sibling = self
+            .splits
+            .get(&space)
+            .filter(|tree| tree.contains(split::Pane::Tab(self.tabs[i].id)))
+            .and_then(|tree| {
+                tree.panes().into_iter().find_map(|p| match p {
+                    split::Pane::Tab(id) if id != self.tabs[i].id => Some(id),
+                    _ => None,
+                })
+            });
         self.cancel_windows(self.tabs[i].ticket);
         self.tabs.remove(i);
         if i != self.sel {
@@ -306,8 +323,9 @@ impl App {
             self.layout();
             return;
         }
-        let next = opener
-            .and_then(|source| self.tab_index(source))
+        let next = pane_sibling
+            .and_then(|id| self.tabs.iter().position(|t| t.id == id))
+            .or_else(|| opener.and_then(|source| self.tab_index(source)))
             .filter(|&j| self.tabs[j].space == space)
             .unwrap_or_else(|| self.sibling_or_home(space, &previous, i));
         self.sel = next;

@@ -9,6 +9,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+mod panes;
 mod popups;
 mod preferences;
 mod spaces;
@@ -116,11 +117,14 @@ impl Probe {
             fs::write(folder.join("extension-ready.json"), "pending").unwrap();
         }
         let windows = std::env::args().any(|arg| arg == "--windows-only");
+        let panes = std::env::args().any(|arg| arg == "--panes-only");
         let features = std::env::args().any(|arg| arg == "--features-only");
         let log = File::create(folder.join(if ext_test {
             "extension-test.log"
         } else if app.private {
             "incognito.log"
+        } else if panes {
+            "panes.log"
         } else if windows {
             "windows.log"
         } else if features {
@@ -152,7 +156,9 @@ impl Probe {
                     continue;
                 }
                 let text = r#"<!doctype html><title>Sable local page</title><style>:root{color-scheme:dark}body{margin:8%;background:#0d1717;color:#cce5dc;font:18px system-ui}h1{color:#92dfbb}a{color:#a9bee9}</style><h1>Local test page</h1><p>Running offline in Sable.</p><a href="/another">Next page</a><br><br><input placeholder="Test input">"#;
-                let text = if buf.starts_with(b"GET /opener ")
+                let text = if buf.starts_with(b"GET /pane-") {
+                    include_str!("../tests/pane.html").to_owned()
+                } else if buf.starts_with(b"GET /opener ")
                     || buf.starts_with(b"GET /results ")
                     || buf.starts_with(b"GET /receiver ")
                     || (buf.starts_with(b"POST /receipt ")
@@ -187,6 +193,8 @@ impl Probe {
                 201
             } else if app.private {
                 90
+            } else if panes {
+                320
             } else if windows {
                 220
             } else if features {
@@ -424,6 +432,7 @@ impl Probe {
             220..=229 | 250..=259 => self.popup_probe(a),
             230..=249 | 2280 | 2380 => self.window_modes(a),
             260..=289 => self.space_probe(a),
+            290..=329 => self.pane_probe(a),
             400..=414 | 416..=426 => self.settings_probe(a),
             201 => {
                 event(Action::Go(self.server.clone()));
@@ -1508,6 +1517,9 @@ impl Probe {
     }
 }
 unsafe fn capture(hwnd: HWND, path: &Path) {
+    capture_surfaces(hwnd, path, &[]);
+}
+unsafe fn capture_surfaces(hwnd: HWND, path: &Path, surfaces: &[(RECT, PathBuf)]) {
     let mut r = RECT::default();
     let _ = GetClientRect(hwnd, &mut r);
     let w = r.right;
@@ -1527,6 +1539,27 @@ unsafe fn capture(hwnd: HWND, path: &Path) {
     if let Ok(img) = CreateDIBSection(Some(src), &info, DIB_RGB_COLORS, &mut ptr, None, 0) {
         let prev = SelectObject(dst, img.into());
         let _ = BitBlt(dst, 0, 0, w, h, Some(src), 0, 0, SRCCOPY);
+        if !surfaces.is_empty() {
+            use windows::Win32::Graphics::GdiPlus::*;
+            let mut graphics = std::ptr::null_mut();
+            if GdipCreateFromHDC(dst, &mut graphics) == Ok {
+                for (rect, file) in surfaces {
+                    let mut preview = std::ptr::null_mut();
+                    if GdipLoadImageFromFile(&HSTRING::from(file.as_os_str()), &mut preview) == Ok {
+                        GdipDrawImageRectI(
+                            graphics,
+                            preview,
+                            rect.left,
+                            rect.top,
+                            rect.right - rect.left,
+                            rect.bottom - rect.top,
+                        );
+                        GdipDisposeImage(preview);
+                    }
+                }
+                GdipDeleteGraphics(graphics);
+            }
+        }
         let _ = GdiFlush();
         if let Ok(mut out) = File::create(path) {
             let _ = out.write_all(b"BM");

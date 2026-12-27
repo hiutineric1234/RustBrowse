@@ -69,6 +69,8 @@ pub struct Snapshot {
 pub struct Session {
     #[serde(default = "Space::initial")]
     pub spaces: Vec<Space>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub layouts: crate::split::Layouts,
     pub open: Vec<Link>,
     pub active: usize,
     pub saved: Vec<Snapshot>,
@@ -77,6 +79,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             spaces: Space::initial(),
+            layouts: Default::default(),
             open: vec![],
             active: 0,
             saved: vec![],

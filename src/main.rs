@@ -22,6 +22,7 @@ mod servo;
 mod servo_bar;
 mod session;
 mod settings;
+mod split;
 mod state;
 mod tools;
 mod transfer;
@@ -455,6 +456,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = EndPaint(hwnd, &ps);
             return LRESULT(0);
         }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            DATA.with(|d| {
+                if let Ok(mut data) = d.try_borrow_mut() {
+                    if let Some(a) = data.as_mut() {
+                        if a.drag.take().is_some() {
+                            post(hwnd, Event::SplitChanged);
+                        }
+                    }
+                }
+            });
+        }
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MBUTTONUP
         | WM_RBUTTONUP | WM_MOUSEWHEEL => {
             DATA.with(|d| {
@@ -497,6 +509,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 let x = (lp.0 as i16 as f32 / a.scale) as i32;
                 let y = ((lp.0 >> 16) as i16 as f32 / a.scale) as i32;
+                if a.divider_input(msg, x, y) {
+                    return;
+                }
                 if msg == WM_MOUSEMOVE && a.panel == Panel::Page && a.pressed.is_none() {
                     let peek = a.prefs.hover_tabs
                         && a.rail_width() == 56

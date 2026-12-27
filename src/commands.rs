@@ -60,6 +60,7 @@ commands! {
     Search, Settings, "search", "Search engine", "search", A::Show(P::Search), None;
     DefaultBrowser, Settings, "default-browser", "Default browser", "globe", A::DefaultBrowser, None;
     Sites, Settings, "sites", "Home shortcuts", "house", A::Show(P::Sites), None;
+    Split, Tabs, "split", "Split view", "split", A::Show(P::Split), Some(with_shift(0x44));
     Spaces, Tabs, "spaces", "Spaces", "spaces", A::Show(P::Spaces), Some(with_shift(0x4a));
     NextSpace, Shortcut, "next-space", "Next space", "", A::Organize(crate::state::Organize::NextSpace), None;
     Groups, Tabs, "groups", "Tab groups", "rail", A::Show(P::Groups(false)), Some(ctrl(0x47));

@@ -256,7 +256,9 @@ impl Probe {
                 event(Action::Select(1));
                 self.advance(289, "The old group and both original pages survived");
             }
-            289 if a.current().ticket == self.ticket && same() => self.end(a, "PASS"),
+            289 if a.current().ticket == self.ticket && same() => {
+                self.advance(290, "Add a split to the current space")
+            }
             _ => {}
         }
     }
