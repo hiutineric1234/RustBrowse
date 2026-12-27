@@ -11,10 +11,14 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use windows::Win32::{
-    Graphics::Dwm::*,
-    UI::Controls::{EM_SETCUEBANNER, EM_SETSEL},
-};
+use windows::Win32::Graphics::Dwm::*;
+
+mod child;
+mod confirmation;
+mod extensions;
+mod home;
+mod navigation;
+mod playback;
 
 pub const TOP: i32 = 48;
 pub const HEADER: i32 = 99;
@@ -23,29 +27,49 @@ const DELAY: Duration = Duration::from_secs(45);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Panel {
     Page,
+    Search,
+    Sites,
+    SiteAddress(Option<usize>),
+    SiteName(Option<usize>, HomeSite),
+    RemoveSite(usize),
     Profiles,
+    Music,
+    Volume,
     LaunchPlay,
+    ReloadForPlay,
     LeavePlay,
+    Import,
+    Sources,
+    Reading,
     Archive,
     Preview,
     ClearArchive,
     Extensions,
+    Addons,
+    Bitwarden,
+    DownloadBitwarden,
+    Vault,
     Install(String),
-    RemoveExt(usize),
+    RemoveExt(String),
     Groups(bool),
     CloseGroup(String),
     DeleteSaved(usize),
     Engines,
     Settings,
+    Keys,
+    ResetKeys,
     Library(bool),
     Sync,
     Confirm(Mode),
-    ConfirmSite(Option<Engine>),
-    Remove(usize),
+    ConfirmSite(String, Option<Engine>),
+    Remove(Box<Entry>),
     Discard,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    Incognito,
+    EndPrivate,
+    Sound(music::Control),
     Play,
     AfkKey,
     SetProfile(Profile),
@@ -53,14 +77,32 @@ pub enum Action {
     AfkTrigger,
     AutoFull,
     Archive(usize),
+    Import,
+    FindSources,
+    UseSource(usize),
+    TransferFolder,
+    Guide,
     ChooseFile,
     ImportKind(usize),
     ImportSync,
     New,
+    ToggleRail,
+    ScrollRail(i32),
+    SetSearch(Search),
+    EditSite(Option<usize>),
+    MoveSite(usize, i32),
+    SitePage(i32),
     NewGroup,
     SaveGroup,
     ChooseExtension,
-    ChangeExt(usize),
+    Bitwarden,
+    Pin(tools::Tool),
+    Bind(usize),
+    Captured(keys::Chord),
+    DefaultKey(usize),
+    OpenExtension(String),
+    OpenExtensionLink(String),
+    ChangeExt(String),
     MoveGroup(String),
     OpenGroup(usize),
     Close(usize),
@@ -68,6 +110,7 @@ pub enum Action {
     Select(usize),
     Cycle(bool),
     Focus,
+    PlaceEdit(bool),
     Submit,
     Back,
     Forward,
@@ -85,28 +128,75 @@ pub enum Action {
     Go(String),
     Sync,
     Full,
+    Borderless,
     #[cfg(debug_assertions)]
     CloseApp,
     Scroll(i32),
-    Remove(usize),
     Apply,
     Unload,
+}
+impl Action {
+    // Allow-list actions which can run without touching persistent storage,
+    // switching engines, launching an isolated game or pairing a phone.
+    pub fn in_private(&self) -> bool {
+        #[cfg(debug_assertions)]
+        if *self == Self::CloseApp {
+            return true;
+        }
+        matches!(
+            self,
+            Self::Incognito
+                | Self::EndPrivate
+                | Self::New
+                | Self::ToggleRail
+                | Self::ScrollRail(_)
+                | Self::SetSearch(_)
+                | Self::Show(Panel::Search)
+                | Self::Close(_)
+                | Self::CloseCurrent
+                | Self::Select(_)
+                | Self::Cycle(_)
+                | Self::Focus
+                | Self::PlaceEdit(_)
+                | Self::Submit
+                | Self::Back
+                | Self::Forward
+                | Self::Reload
+                | Self::Home
+                | Self::ToggleOled
+                | Self::ToggleSaver
+                | Self::Dismiss
+                | Self::Show(Panel::Settings | Panel::Music | Panel::Volume)
+                | Self::Sound(_)
+                | Self::ExitPanel
+                | Self::Go(_)
+                | Self::Full
+                | Self::Borderless
+        )
+    }
 }
 pub enum Event {
     Restore,
     ServoLocation,
-    Extensions(Result<Vec<chromium::Extension>, String>),
+    Extensions(u64, Result<Vec<chromium::Extension>, String>),
+    ExtensionAction(String, tools::ExtensionAction),
     Updated(Result<(), String>),
+    BitwardenAdded(Result<(String, tools::ExtensionAction), String>),
+    VaultReady(u64, Result<chromium::Vault, String>),
+    VaultClosed(u64, bool),
     Action(Action),
     Environment(u64, Result<chromium::Environment, String>),
     Created(u64, Result<chromium::Page, String>),
     Exited(u32),
     Title(u64, String),
-    Loading(u64),
-    Loaded(u64, bool),
+    Loading(u64, u64),
+    Loaded(u64, u64, bool),
     Location(u64, String),
-    Popup(u64, String),
+    NewWindow(u64, chromium::WindowRequest),
+    WindowClosed(u64),
+    ExtensionLink(u64, String),
     Video(u64, bool),
+    Volume(u64, u64, i32),
     Suspended(u64, bool),
     Failed(u64),
     Tick,
@@ -116,6 +206,7 @@ pub enum Event {
 pub struct Tab {
     pub group: String,
     pub ticket: u64,
+    pub opener: Option<u64>,
     pub title: String,
     pub url: String,
     pub engine: Option<Engine>,
@@ -123,60 +214,34 @@ pub struct Tab {
     pub page: Option<chromium::Page>,
     pub servo: Option<servo::Servo>,
     pub loading: bool,
+    navigation: Option<u64>,
     pub error: Option<String>,
     pub hidden: Option<Instant>,
-}
-impl Tab {
-    fn from_link(l: Link) -> Self {
-        Self {
-            url: l.url,
-            title: l.title,
-            group: l.group,
-            ..Self::home()
-        }
-    }
-    fn home() -> Self {
-        Self {
-            group: session::DEFAULT.into(),
-            ticket: 0,
-            title: "New tab".into(),
-            url: String::new(),
-            engine: None,
-            why: "",
-            page: None,
-            servo: None,
-            loading: false,
-            error: None,
-            hidden: None,
-        }
-    }
-    pub fn live(&self) -> bool {
-        self.page.is_some() || self.servo.as_ref().is_some_and(|s| s.attached())
-    }
-    fn off(&mut self) {
-        self.ticket = 0;
-        self.page = None;
-        self.servo = None;
-        self.loading = false;
-        self.hidden = None;
-        self.error = None;
-    }
-    fn fail(&mut self, msg: String) {
-        self.off();
-        self.error = Some(msg);
-    }
+    pub parked: Option<Profile>,
+    pub volume: music::Volume,
+    boost_id: u64,
+    pub applied: u16,
+    retry_volume: Option<Instant>,
 }
 
 pub struct App {
     pub hwnd: HWND,
     pub edit: HWND,
+    pub top_edit: bool,
     pub scale: f32,
     pub w: i32,
     pub h: i32,
     pub base: PathBuf,
     pub archive: transfer::Archive,
+    pub source_root: PathBuf,
+    pub sources: Vec<transfer::local::Source>,
+    review: Option<transfer::Review>,
     pub player: Option<Player>,
+    pub isolated: bool,
+    pub private: bool,
+    pub music: music::Music,
     pub prefs: Prefs,
+    settings_readable: bool,
     pub library: Shared,
     pub pairing: Option<pair::Pair>,
     pub panel: Panel,
@@ -184,11 +249,23 @@ pub struct App {
     pub was_tabs: bool,
     pub pair_status: Option<String>,
     pub extensions: Vec<chromium::Extension>,
+    bitwarden_job: Option<bitwarden::Job>,
+    extension_host: Option<chromium::Page>,
+    host_ticket: u64,
+    extension_query: Option<u64>,
+    adding_bitwarden: bool,
+    pub vault: Option<chromium::Vault>,
+    pub popup: Option<popup::Popup>,
+    pub capture_key: Option<usize>,
+    vault_ticket: u64,
+    pub extension_selected: Option<String>,
     pub saved: Vec<Snapshot>,
     pub previous: Session,
     pub tabs: Vec<Tab>,
     pub sel: usize,
     pub first: usize,
+    pub manual_scroll: bool,
+    pub site_page: usize,
     pub hits: Vec<(Area, Action)>,
     pub hover: Option<Action>,
     pub pressed: Option<Action>,
@@ -201,22 +278,33 @@ pub struct App {
     starting: bool,
     epoch: u64,
     serial: u64,
+    pending_windows: std::collections::BTreeMap<u64, (u64, chromium::WindowRequest)>,
     edit_font: HFONT,
     font_size: i32,
     edit_pos: RECT,
     pub video: bool,
     pub next_tick: u32,
     pending_save: Option<Instant>,
+    groups_staged: bool,
     servo_failed: std::collections::HashSet<String>,
-    servo_seen: std::collections::HashSet<String>,
     #[cfg(debug_assertions)]
     pub probe: Option<crate::probe::Probe>,
 }
 impl App {
-    pub fn new(hwnd: HWND, edit: HWND, base: PathBuf, play: bool) -> Result<Self, String> {
+    pub fn new(
+        hwnd: HWND,
+        edit: HWND,
+        base: PathBuf,
+        play: bool,
+        private: bool,
+    ) -> Result<Self, String> {
         std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
         let library = Library::open(base.join("Library.json"))?;
-        let previous = Session::read(&base.join("Session.json"))?;
+        let previous = if private {
+            Session::default()
+        } else {
+            Session::open_profile(&base)?
+        };
         let mut tabs: Vec<_> = previous
             .open
             .clone()
@@ -231,20 +319,35 @@ impl App {
         }
         let sel = previous.active.min(tabs.len() - 1);
         let player = play.then(|| Player::new(&base));
-        let mut prefs = Prefs::load(&base.join("Preferences.json"));
-        if play {
+        let loaded = Prefs::read(&base.join("Preferences.json"));
+        let settings_readable = loaded.is_ok();
+        let mut prefs = loaded.unwrap_or_default();
+        if play || private {
             prefs.mode = Mode::Chromium;
+        }
+        if play {
             prefs.saver = false;
         }
         Ok(Self {
             hwnd,
             edit,
+            top_edit: false,
             w: 1100,
             h: 720,
             scale: 1.,
             prefs,
+            settings_readable,
+            source_root: base
+                .parent()
+                .ok_or("Missing local data folder.")?
+                .to_path_buf(),
+            sources: vec![],
+            review: None,
             base,
             player,
+            isolated: play,
+            private,
+            music: Default::default(),
             archive: Default::default(),
             library: Arc::new(Mutex::new(library)),
             pairing: None,
@@ -253,11 +356,23 @@ impl App {
             was_tabs: false,
             pair_status: None,
             extensions: vec![],
+            bitwarden_job: None,
+            extension_host: None,
+            host_ticket: 0,
+            extension_query: None,
+            adding_bitwarden: false,
+            vault: None,
+            popup: None,
+            capture_key: None,
+            vault_ticket: 0,
+            extension_selected: None,
             saved: previous.saved.clone(),
             previous,
             tabs,
             sel,
             first: 0,
+            manual_scroll: false,
+            site_page: 0,
             hits: vec![],
             hover: None,
             pressed: None,
@@ -270,14 +385,15 @@ impl App {
             starting: false,
             epoch: 0,
             serial: 0,
+            pending_windows: Default::default(),
             edit_font: HFONT::default(),
             font_size: 0,
             edit_pos: RECT::default(),
             video: false,
             next_tick: 0,
             pending_save: None,
+            groups_staged: false,
             servo_failed: Default::default(),
-            servo_seen: Default::default(),
             #[cfg(debug_assertions)]
             probe: None,
         })
@@ -308,12 +424,23 @@ impl App {
     }
     fn store_tabs(&mut self) {
         self.pending_save = None;
+        if self.private {
+            return;
+        }
         let session = self.session();
-        if session == self.previous {
+        if session == self.previous && !self.groups_staged {
             return;
         }
         match session.write(&self.base.join("Session.json")) {
-            Ok(()) => self.previous = session,
+            Ok(()) => {
+                self.previous = session;
+                if self.groups_staged {
+                    self.groups_staged = false;
+                    if std::fs::remove_file(self.base.join(session::PENDING)).is_err() {
+                        self.notice("Could not clear the import recovery file.");
+                    }
+                }
+            }
             Err(e) => self.notice(format!("Tabs were not saved. {e}")),
         }
     }
@@ -322,9 +449,9 @@ impl App {
         bx((self.w - width) / 2, HEADER + 82, width - 112, 39)
     }
     fn find_imported(&mut self, filter: usize) {
-        let mut buf = [0u16; 1024];
-        let n = unsafe { GetWindowTextW(self.edit, &mut buf) } as usize;
-        let query = String::from_utf16_lossy(&buf[..n]);
+        let Some(query) = edit::submitted_text(self.edit) else {
+            return;
+        };
         self.archive.search(filter, &query);
         self.scroll = 0;
     }
@@ -336,9 +463,7 @@ impl App {
         if !matches!(self.panel, Panel::Groups(_)) {
             return None;
         }
-        let mut buf = [0u16; 128];
-        let n = unsafe { GetWindowTextW(self.edit, &mut buf) } as usize;
-        session::group_name(&String::from_utf16_lossy(&buf[..n]))
+        session::group_name(&edit::submitted_text(self.edit)?)
     }
     pub fn current(&self) -> &Tab {
         &self.tabs[self.sel]
@@ -359,7 +484,7 @@ impl App {
             0
         } else if self.player.is_some() {
             60
-        } else if self.in_servo() && self.panel == Panel::Page {
+        } else if self.in_servo() && self.panel.shows_page() {
             TOP
         } else {
             HEADER
@@ -369,11 +494,23 @@ impl App {
         self.toast = Some((text.into(), Instant::now() + Duration::from_secs(4)));
     }
     pub fn refresh(&self) {
+        if let Some(pop) = self.popup.as_ref().filter(|_| self.panel.floating()) {
+            pop.refresh();
+        }
         unsafe {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
     fn save_prefs(&mut self) {
+        if self.private {
+            return;
+        }
+        if !self.settings_readable {
+            self.notice(
+                "Settings file unreadable. Original preserved. Changes last for this window.",
+            );
+            return;
+        }
         if let Err(e) = write_atomic(
             &self.base.join("Preferences.json"),
             &serde_json::to_vec_pretty(&self.prefs).unwrap(),
@@ -382,13 +519,19 @@ impl App {
         }
     }
     pub fn address_rect(&self) -> Area {
-        if self.player.is_some() && !self.home() {
+        if self.player.is_some() && (!self.home() || self.top_edit) {
             return bx(227, 10, self.w - 399, 40);
         }
+        if self.home() && self.top_edit {
+            return bx(167, TOP + 4, self.w - 260, 39);
+        }
+        self.search_rect()
+    }
+    pub fn search_rect(&self) -> Area {
         if self.home() {
-            let w = (self.w - 92).min(624);
+            let w = (self.w - self.rail_width() - 70).min(646);
             let c = self.home_y();
-            bx((self.w - w) / 2, c + 39, w, 56)
+            bx((self.w + self.rail_width() - w) / 2, c + 39, w, 56)
         } else {
             bx(167, TOP + 4, self.w - 300, 39)
         }
@@ -397,30 +540,29 @@ impl App {
         HEADER + ((self.h - HEADER) * 42 / 100).max(146)
     }
     pub fn update_address(&self) {
-        let text = HSTRING::from(self.current().url.as_str());
-        let hint = HSTRING::from(if self.home() {
-            "Search the web or type an address"
-        } else {
-            "Search or type an address"
-        });
-        unsafe {
-            let _ = SetWindowTextW(self.edit, &text);
-            SendMessageW(
-                self.edit,
-                EM_SETCUEBANNER,
-                Some(WPARAM(1)),
-                Some(LPARAM(hint.as_ptr() as isize)),
-            );
-        }
+        edit::set(
+            self.edit,
+            &self.current().url,
+            if self.home() {
+                "Search the web or type an address"
+            } else {
+                "Search or type an address"
+            },
+        );
     }
     fn focus_edit(&self) {
         unsafe {
             let _ = SetFocus(Some(self.edit));
-            SendMessageW(self.edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            edit::select_all(self.edit);
         }
     }
     fn focus_web(&self) {
-        if let Some(page) = self.current().page.as_ref() {
+        if let Some(page) = self
+            .current()
+            .page
+            .as_ref()
+            .filter(|_| !self.resting() && self.panel == Panel::Page)
+        {
             page.focus();
         } else {
             unsafe {
@@ -436,7 +578,15 @@ impl App {
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut r);
         }
+        r.left = (self.rail_width() as f32 * self.scale).round() as i32;
         r.top = (self.header() as f32 * self.scale).round() as i32;
+        if self.fullscreen.as_ref().is_some_and(|s| s.borderless) {
+            let edge = screen::grip(self.scale);
+            r.left = edge;
+            r.top = edge;
+            r.right -= edge;
+            r.bottom -= edge;
+        }
         r
     }
     pub fn layout(&mut self) {
@@ -454,13 +604,14 @@ impl App {
             if let Some(player) = self.player.as_mut() {
                 player.update(self.active, self.minimized, Instant::now());
             }
-            let show = !self.minimized && self.panel == Panel::Page && !self.resting();
-            let groups = matches!(self.panel, Panel::Groups(_) | Panel::Archive);
-            let need_edit = (show && self.fullscreen.is_none() && !self.in_servo())
+            let show = !self.minimized && self.panel.shows_page() && !self.resting();
+            let groups = self.panel.uses_edit();
+            let cover_home = self.panel.floating() && self.home() && !self.top_edit;
+            let need_edit = (show && !cover_home && self.fullscreen.is_none() && !self.in_servo())
                 || (groups && !self.minimized);
             if need_edit {
-                let size =
-                    (if self.home() && !groups { 17. } else { 15. } * self.scale).round() as i32;
+                let center = self.home() && !groups && !self.top_edit;
+                let size = ((if center { 17. } else { 15. }) * self.scale).round() as i32;
                 if size != self.font_size {
                     let f = paint::font(size, false);
                     SendMessageW(
@@ -474,9 +625,12 @@ impl App {
                     }
                     self.edit_font = f;
                     self.font_size = size;
+                    edit::colors(self.edit, self.prefs.oled);
                 }
                 let a = if self.panel == Panel::Archive {
                     self.archive_field()
+                } else if self.panel.site_form() {
+                    self.site_field()
                 } else if groups {
                     self.group_field()
                 } else {
@@ -484,7 +638,7 @@ impl App {
                 };
                 let pad = if groups {
                     14
-                } else if self.home() {
+                } else if center {
                     51
                 } else {
                     39
@@ -492,7 +646,7 @@ impl App {
                 let pos = bx(
                     a.x + pad,
                     a.cy() - 11,
-                    a.w - pad - if self.home() && !groups { 55 } else { 15 },
+                    a.w - pad - if center { 55 } else { 15 },
                     23,
                 )
                 .pixels(self.scale);
@@ -523,7 +677,7 @@ impl App {
                     t.hidden = Some(Instant::now());
                 }
                 if let Some(p) = t.page.as_mut() {
-                    if let Some(player) = &self.player {
+                    if let Some(player) = self.player.as_ref().filter(|_| index == self.sel) {
                         if player.mode != Profile::Pause {
                             p.resume();
                         }
@@ -537,6 +691,18 @@ impl App {
                         {
                             failed_pause = true;
                         }
+                    } else if let Some(mode) = t.parked {
+                        if mode == Profile::Afk {
+                            p.resume();
+                        }
+                        p.position(bounds, false, mode == Profile::Afk);
+                        if mode == Profile::Pause
+                            && !t.loading
+                            && !p.suspend(self.hwnd, t.ticket, true)
+                        {
+                            t.parked = Some(Profile::Afk);
+                            p.position(bounds, false, true);
+                        }
                     } else {
                         p.position(bounds, visible, self.prefs.saver);
                     }
@@ -545,6 +711,7 @@ impl App {
                     s.position(bounds, visible);
                 }
             }
+            self.position_popup();
             self.update_full_exit();
             if failed_pause {
                 if let Some(p) = self.player.as_mut() {
@@ -577,22 +744,32 @@ impl App {
                 p.appearance(self.prefs.oled);
             }
         }
-        crate::set_edit_colors(self.prefs.oled);
-    }
-    fn query_extensions(&mut self) {
-        if let Some(page) = self.tabs.iter().find_map(|t| t.page.as_ref()) {
-            if let Err(e) = page.extensions(self.hwnd) {
-                self.notice(e.to_string());
-            }
-        }
+        edit::colors(self.edit, self.prefs.oled);
     }
     fn set_panel(&mut self, p: Panel) {
-        if p == Panel::Extensions {
-            self.query_extensions();
+        self.capture_key = None;
+        if p != Panel::Vault {
+            self.extension_selected = None;
+            self.vault = None;
+            self.vault_ticket = 0;
         }
         if !matches!(
             p,
-            Panel::Extensions | Panel::RemoveExt(_) | Panel::Install(_)
+            Panel::Extensions
+                | Panel::Addons
+                | Panel::Vault
+                | Panel::Bitwarden
+                | Panel::DownloadBitwarden
+                | Panel::Install(_)
+                | Panel::RemoveExt(_)
+        ) && !self.adding_bitwarden
+        {
+            self.host_ticket = 0;
+            self.extension_host = None;
+        }
+        if !matches!(
+            p,
+            Panel::Extensions | Panel::Addons | Panel::RemoveExt(_) | Panel::Install(_)
         ) {
             self.extensions.clear();
         }
@@ -605,7 +782,10 @@ impl App {
         if let Panel::Library(tabs) = p {
             self.was_tabs = tabs;
         }
-        let was_group = matches!(self.panel, Panel::Groups(_) | Panel::Archive);
+        let was_group = self.panel.uses_edit();
+        if p != Panel::Sources && p != Panel::Reading && p != Panel::Preview {
+            self.sources.clear();
+        }
         if !matches!(p, Panel::Archive | Panel::Preview | Panel::ClearArchive) {
             self.archive = Default::default();
         }
@@ -614,27 +794,27 @@ impl App {
         self.hover = None;
         self.toast = None;
         if self.panel == Panel::Archive {
-            unsafe {
-                let _ = SetWindowTextW(self.edit, &HSTRING::from(self.archive.query.as_str()));
-                let hint = HSTRING::from("Search titles, folders or addresses");
-                SendMessageW(
-                    self.edit,
-                    EM_SETCUEBANNER,
-                    Some(WPARAM(1)),
-                    Some(LPARAM(hint.as_ptr() as isize)),
-                );
-            }
+            edit::set(
+                self.edit,
+                &self.archive.query,
+                "Search titles, folders or addresses",
+            );
         } else if matches!(self.panel, Panel::Groups(_)) {
-            unsafe {
-                let _ = SetWindowTextW(self.edit, w!(""));
-                let hint = HSTRING::from("Group name");
-                SendMessageW(
-                    self.edit,
-                    EM_SETCUEBANNER,
-                    Some(WPARAM(1)),
-                    Some(LPARAM(hint.as_ptr() as isize)),
-                );
-            }
+            edit::set(self.edit, "", "Group name");
+        } else if let Panel::SiteAddress(index) = self.panel {
+            let start = index
+                .and_then(|i| self.prefs.sites.get(i))
+                .map(|s| s.url.as_str())
+                .unwrap_or_else(|| {
+                    if self.home() {
+                        ""
+                    } else {
+                        self.current().url.as_str()
+                    }
+                });
+            edit::set(self.edit, start, "example.com");
+        } else if let Panel::SiteName(_, ref site) = self.panel {
+            edit::set(self.edit, &site.title, "Website name");
         } else if was_group {
             self.update_address();
         }
@@ -642,6 +822,36 @@ impl App {
             let _ = SetFocus(Some(self.hwnd));
         }
         self.layout();
+        if matches!(
+            self.panel,
+            Panel::Extensions | Panel::Addons | Panel::Vault | Panel::Bitwarden
+        ) {
+            self.query_extensions();
+        }
+        if self.panel.site_form() {
+            self.focus_edit();
+        }
+    }
+    pub fn begin_review(&mut self, input: transfer::Input) {
+        if self.review.is_some() {
+            self.notice("The previous preview is finishing. Try again shortly.");
+            return;
+        }
+        let library = self.library.lock().unwrap().data.clone();
+        match input.review(self.base.clone(), library) {
+            Ok(job) => {
+                self.review = Some(job);
+                self.set_panel(Panel::Reading);
+            }
+            Err(_) => self.notice("Could not start the preview. Try again."),
+        }
+    }
+    fn review_back(&mut self) {
+        self.set_panel(if self.sources.is_empty() {
+            Panel::Import
+        } else {
+            Panel::Sources
+        });
     }
     fn update_full_exit(&mut self) {
         if self.fullscreen.is_none() {
@@ -652,6 +862,19 @@ impl App {
             screen.update(self.hwnd, show, self.w, self.scale);
         }
     }
+    fn enter_screen(&mut self, borderless: bool) {
+        if self.minimized || self.resting() || !self.current().live() || self.fullscreen.is_some() {
+            return;
+        }
+        if let Some(p) = &mut self.player {
+            p.pending_full = false;
+        }
+        match screen::Screen::enter(self.hwnd, &self.current().url, borderless) {
+            Ok(screen) => self.fullscreen = Some(screen),
+            Err(_) => self.notice("Could not change the window mode."),
+        }
+        self.layout();
+    }
     fn set_full(&mut self, full: bool) {
         if full == self.fullscreen.is_some() {
             return;
@@ -660,13 +883,8 @@ impl App {
             p.pending_full = false;
         }
         if full {
-            if self.minimized || self.resting() || !self.current().live() {
-                return;
-            }
-            match screen::Screen::enter(self.hwnd, &self.current().url) {
-                Ok(screen) => self.fullscreen = Some(screen),
-                Err(_) => self.notice("Could not enter full screen on this monitor."),
-            }
+            self.enter_screen(false);
+            return;
         } else if let Some(screen) = self.fullscreen.take() {
             screen.leave(self.hwnd);
             self.video = false;
@@ -680,215 +898,8 @@ impl App {
             }
         }
     }
-    fn init_edge(&mut self, id: u64) {
-        if self.prefs.mode == Mode::Lite {
-            return;
-        }
-        let err = if let Some(env) = &self.env {
-            chromium::create(env, self.hwnd, id).err()
-        } else if !self.starting {
-            self.starting = true;
-            self.epoch += 1;
-            chromium::start(
-                self.hwnd,
-                &self.base.join("WebView2"),
-                self.epoch,
-                self.player.is_none(),
-            )
-            .err()
-        } else {
-            None
-        };
-        if let Some(e) = err {
-            self.starting = false;
-            if let Some(i) = self.tab_index(id) {
-                self.tabs[i].fail(format!("WebView2 could not start. {e}"));
-            }
-        }
-    }
-    pub fn decision(&self, url: &str, mode: Mode) -> router::Decision {
-        let site = host(url);
-        router::decide(
-            &self.prefs,
-            mode,
-            url,
-            router::Context {
-                chromium_running: !self.chromium_pids.is_empty()
-                    || self.starting
-                    || self.tabs.iter().any(|t| t.page.is_some()),
-                under_pressure: mode == Mode::Auto && router::memory_pressure(),
-                other_servo: self
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .any(|(i, t)| i != self.sel && t.servo.is_some()),
-                servo_failed: self.servo_failed.contains(&site),
-                servo_seen: self.servo_seen.contains(&site),
-            },
-        )
-    }
-    fn auto_retry(&self, url: &str) -> bool {
-        self.prefs.mode == Mode::Auto && !self.prefs.rules.contains_key(&host(url))
-    }
-    fn load(&mut self, url: String) {
-        if !web(&url) {
-            self.notice("Only ordinary HTTP and HTTPS links can open.");
-            return;
-        }
-        let opening = self.current().ticket == 0;
-        if let Some(player) = self.player.as_mut() {
-            player.pending_full = opening && player.options.fullscreen_on_start;
-        }
-        let choice = self.decision(&url, self.prefs.mode);
-        let engine = choice.engine;
-        self.tabs[self.sel].why = choice.reason;
-        self.set_panel(Panel::Page);
-        self.focus_web();
-        let i = self.sel;
-        if engine == Engine::Chromium && self.tabs[i].page.is_some() {
-            let t = &mut self.tabs[i];
-            t.url = url.clone();
-            t.loading = true;
-            if let Err(e) = t.page.as_ref().unwrap().open(&url) {
-                t.fail(e.to_string());
-            }
-            self.update_address();
-            self.layout();
-            return;
-        }
-        self.tabs[i].off();
-        self.serial += 1;
-        let id = self.serial;
-        let t = &mut self.tabs[i];
-        t.url = url.clone();
-        t.ticket = id;
-        t.title = host(&url);
-        t.loading = true;
-        t.engine = Some(engine);
-        self.update_address();
-        match engine {
-            Engine::Chromium => self.init_edge(id),
-            Engine::Servo => {
-                match servo::Servo::start(&url, &self.base, self.prefs.oled, self.w, self.h - TOP) {
-                    Ok(s) => self.tabs[i].servo = Some(s),
-                    Err(e) => {
-                        self.servo_failed.insert(host(&url));
-                        self.tabs[i].fail(e);
-                        if self.auto_retry(&url) {
-                            self.load(url);
-                            self.notice("Servo could not start. Using Chromium.");
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-        self.layout();
-    }
-    fn select(&mut self, i: usize) {
-        if i >= self.tabs.len() {
-            return;
-        }
-        self.set_full(false);
-        if self.current().group != self.tabs[i].group {
-            self.first = 0;
-        }
-        self.sel = i;
-        self.set_panel(Panel::Page);
-        self.update_address();
-        if self.current().ticket == 0 && !self.home() && self.current().error.is_none() {
-            self.load(self.current().url.clone());
-        } else if self.home() {
-            self.focus_edit()
-        } else {
-            self.focus_web()
-        }
-        self.layout();
-    }
-    fn new_tab(&mut self) {
-        let group = self.current().group.clone();
-        self.tabs.push(Tab {
-            group,
-            ..Tab::home()
-        });
-        self.select(self.tabs.len() - 1);
-    }
-    fn close_tab(&mut self, i: usize) {
-        if i >= self.tabs.len() {
-            return;
-        }
-        let previous = self.current().group.clone();
-        self.tabs.remove(i);
-        if self.tabs.is_empty() {
-            self.tabs.push(Tab::home());
-        }
-        let next = if i == self.sel {
-            self.tabs
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.group == previous)
-                .min_by_key(|(j, _)| j.abs_diff(i))
-                .map(|(j, _)| j)
-                .unwrap_or(i.min(self.tabs.len() - 1))
-        } else if i < self.sel {
-            self.sel - 1
-        } else {
-            self.sel
-        };
-        self.sel = next;
-        self.select(next);
-    }
-    fn route_change(&mut self, mode: Mode, site: Option<Option<Engine>>) {
-        let url = self.current().url.clone();
-        let id = host(&url);
-        let switched = self.current().engine == Some(Engine::Servo)
-            && (mode == Mode::Chromium || site == Some(Some(Engine::Chromium)));
-        if let Some(engine) = site {
-            self.prefs.set_rule(&id, engine);
-            self.servo_failed.remove(&id);
-        }
-        // Learn only from the foreground tab the user was looking at. A
-        // global toggle is not a verdict on every background tab.
-        if switched {
-            self.prefs.prefer_after_switch(&url);
-        }
-        self.prefs.mode = mode;
-        if mode == Mode::Lite {
-            self.epoch += 1;
-            self.starting = false;
-        }
-        let choice = self.decision(&url, mode);
-        for (index, t) in self.tabs.iter_mut().enumerate() {
-            if t.url.is_empty() {
-                continue;
-            }
-            // A site override applies to this host. Other pages keep running.
-            if site.is_some() && host(&t.url) != id {
-                continue;
-            }
-            if mode == Mode::Auto && index != self.sel && site.is_none() {
-                continue;
-            }
-            let engine = if index == self.sel || site.is_some() {
-                choice.engine
-            } else if mode == Mode::Lite {
-                Engine::Servo
-            } else {
-                Engine::Chromium
-            };
-            if t.engine != Some(engine) {
-                t.off();
-                t.engine = Some(engine);
-            }
-            if index == self.sel {
-                t.why = choice.reason;
-            }
-        }
-        self.select(self.sel);
-        self.save_prefs();
-    }
     fn add(&mut self, kind: &str) {
-        if self.home() {
+        if !web(&self.current().url) {
             self.notice("Open a web page first.");
             return;
         }
@@ -908,36 +919,50 @@ impl App {
             Err(e) => self.notice(e),
         }
     }
-    fn set_profile(&mut self, profile: Profile) {
-        if self.home() && profile != Profile::Focus {
-            self.notice("Load a game first.");
+    pub fn do_action(&mut self, a: Action) {
+        if self.private && !a.in_private() {
+            self.notice("This feature is available in a regular window.");
+            self.refresh();
             return;
         }
-        if let Some(player) = self.player.as_mut() {
-            player.manual(profile);
-            self.set_full(false);
-            self.set_panel(Panel::Page);
-            if profile == Profile::Focus {
-                self.focus_web();
-            }
-        }
-    }
-    fn open_player(&mut self) {
-        match player::launch(&self.current().url) {
-            Ok(true) if !self.home() => {
-                // Keep a lazy tab in the main session. Do not run the same game twice.
-                self.tabs[self.sel].off();
+        if a == Action::Incognito {
+            if self.private {
                 self.new_tab();
-                self.notice("Opened in Sable Play. The original tab is unloaded.");
+            } else if let Err(e) = private::launch() {
+                self.notice(format!("Could not open Incognito. {e}"));
             }
-            Ok(true) => self.set_panel(Panel::Page),
-            Ok(false) => self.notice("Play is already open. Your game is still running."),
-            Err(e) => self.notice(format!("Could not open Play. {e}")),
+            return;
         }
-    }
-    pub fn do_action(&mut self, a: Action) {
         if self.player.is_some() {
             match &a {
+                Action::Play if !self.isolated => {
+                    self.back_to_browser(false);
+                    return;
+                }
+                Action::New | Action::Home if !self.isolated => {
+                    self.back_to_browser(true);
+                    return;
+                }
+                Action::Cycle(_) if !self.isolated && self.resting() => {
+                    self.back_to_browser(false);
+                    return;
+                }
+                Action::CloseCurrent if !self.isolated && self.home() => {
+                    self.player = None;
+                    self.close_tab(self.sel);
+                    return;
+                }
+                Action::Import
+                | Action::Archive(_)
+                | Action::Sync
+                | Action::Bookmark
+                | Action::SaveGroup
+                | Action::Cycle(_)
+                | Action::Show(
+                    Panel::Groups(_) | Panel::Library(_) | Panel::Engines | Panel::Settings,
+                ) if !self.isolated => {
+                    self.back_to_browser(false);
+                }
                 Action::Play | Action::Show(Panel::Profiles | Panel::Settings | Panel::Engines) => {
                     if self.panel == Panel::Profiles {
                         self.set_panel(Panel::Page);
@@ -955,6 +980,8 @@ impl App {
                     return;
                 }
                 Action::Apply
+                | Action::Show(Panel::Music | Panel::Volume)
+                | Action::Sound(_)
                 | Action::AfkKey
                 | Action::SetProfile(_)
                 | Action::AfkSound
@@ -965,11 +992,13 @@ impl App {
                 | Action::Dismiss
                 | Action::Go(_) => {}
                 Action::Focus
+                | Action::PlaceEdit(_)
                 | Action::Submit
                 | Action::Back
                 | Action::Forward
                 | Action::Reload
-                | Action::Full => {
+                | Action::Full
+                | Action::Borderless => {
                     if self.resting() {
                         self.set_profile(Profile::Focus);
                         return;
@@ -985,13 +1014,16 @@ impl App {
             }
         }
         match a {
-            Action::Play => {
-                if self.home() {
-                    self.open_player();
-                } else {
-                    self.set_panel(Panel::LaunchPlay);
+            Action::Incognito => unreachable!(),
+            Action::Sound(c) => self.sound(c),
+            Action::EndPrivate => {
+                if self.private {
+                    unsafe {
+                        let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
                 }
             }
+            Action::Play => self.enter_play(false),
             Action::AfkKey => {
                 if self.player.is_some() {
                     self.set_profile(if self.resting() {
@@ -1017,6 +1049,23 @@ impl App {
                     self.layout();
                 }
             }
+            Action::Import => self.set_panel(Panel::Import),
+            Action::FindSources if self.panel == Panel::Import => {
+                self.sources = transfer::local::find(&self.source_root);
+                self.set_panel(Panel::Sources);
+            }
+            Action::UseSource(i) if self.panel == Panel::Sources => {
+                if let Some(source) = self.sources.get(i).cloned() {
+                    self.begin_review(transfer::Input::Browser(source));
+                }
+            }
+            Action::Guide | Action::TransferFolder if self.panel == Panel::Import => {
+                if let Err(e) = transfer::open_help(a == Action::Guide) {
+                    self.notice(e);
+                }
+            }
+            Action::Guide | Action::TransferFolder | Action::FindSources | Action::UseSource(_) => {
+            }
             Action::Archive(filter) => {
                 if self.panel == Panel::Archive {
                     self.find_imported(filter);
@@ -1030,16 +1079,13 @@ impl App {
                     }
                 }
             }
-            Action::ChooseFile if self.panel == Panel::Archive => {
-                if let Some(file) = transfer::choose(self.hwnd) {
-                    let result = self.archive.prepare(&file, &self.library.lock().unwrap());
-                    match result {
-                        Ok(()) => self.set_panel(Panel::Preview),
-                        Err(e) => self.notice(e),
+            Action::ChooseFile => {
+                if self.panel == Panel::Import {
+                    if let Some(file) = transfer::choose(self.hwnd) {
+                        self.begin_review(transfer::Input::File(file));
                     }
                 }
             }
-            Action::ChooseFile => {}
             Action::ImportKind(i) => {
                 if let Some(plan) = self.archive.preview.as_mut() {
                     if i < 6 && plan.counts[i] > 0 {
@@ -1055,6 +1101,111 @@ impl App {
                 }
             }
             Action::Dismiss => self.toast = None,
+            Action::Bind(i) => {
+                if self.panel == Panel::Keys && i < commands::COMMANDS.len() {
+                    self.capture_key = if self.capture_key == Some(i) {
+                        None
+                    } else {
+                        Some(i)
+                    };
+                    self.toast = None;
+                    unsafe {
+                        let _ = SetFocus(Some(self.hwnd));
+                    }
+                }
+            }
+            Action::Captured(chord) => {
+                if self.panel == Panel::Keys {
+                    if let Some(i) = self.capture_key.take() {
+                        if chord.key == 0x1b {
+                            self.toast = None;
+                        } else {
+                            let value = if matches!(chord.key, 8 | 46) {
+                                None
+                            } else {
+                                Some(chord)
+                            };
+                            match self.prefs.bind(i, value) {
+                                Ok(()) => {
+                                    self.toast = None;
+                                    self.save_prefs();
+                                }
+                                Err(e) => {
+                                    self.capture_key = Some(i);
+                                    self.notice(e);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Action::DefaultKey(i) => {
+                if self.panel == Panel::Keys {
+                    self.capture_key = None;
+                    if let Some(cmd) = commands::COMMANDS.get(i) {
+                        match self.prefs.bind(i, cmd.default) {
+                            Ok(()) => {
+                                self.toast = None;
+                                self.save_prefs();
+                            }
+                            Err(e) => self.notice(e),
+                        }
+                    }
+                }
+            }
+            Action::Pin(tool) => {
+                if !self.private
+                    && matches!(self.panel, Panel::Settings | Panel::Addons)
+                    && tool.pinnable(self)
+                {
+                    if self.prefs.pinned.contains(&tool) {
+                        self.prefs.pinned.retain(|v| v != &tool);
+                    } else {
+                        self.prefs.pinned.push(tool);
+                    }
+                    self.save_prefs();
+                }
+            }
+            Action::OpenExtensionLink(url) => {
+                if self.panel == Panel::Vault
+                    && self.vault.as_ref().and_then(|v| v.external_link.as_ref()) == Some(&url)
+                    && model::web(&url)
+                    && url.starts_with("https://")
+                {
+                    self.new_tab();
+                    self.load(url);
+                }
+            }
+            Action::OpenExtension(id) => {
+                if self.prefs.mode == Mode::Lite {
+                    self.set_panel(Panel::Engines);
+                    self.notice("Extensions require Chromium.");
+                } else if self.prefs.extension_actions.contains_key(&id) {
+                    if self.panel == Panel::Vault && self.extension_selected.as_deref() == Some(&id)
+                    {
+                        self.do_action(Action::ExitPanel);
+                    } else {
+                        self.vault = None;
+                        self.vault_ticket = 0;
+                        self.extension_selected = Some(id);
+                        self.set_panel(Panel::Vault);
+                    }
+                }
+            }
+            Action::Bitwarden => {
+                if self.panel == Panel::Vault && self.extension_selected.is_some() {
+                    self.vault = None;
+                    self.vault_ticket = 0;
+                    self.bitwarden();
+                } else if matches!(
+                    self.panel,
+                    Panel::Bitwarden | Panel::Vault | Panel::DownloadBitwarden
+                ) {
+                    self.do_action(Action::ExitPanel);
+                } else {
+                    self.bitwarden();
+                }
+            }
             Action::ChooseExtension => {
                 if let Some(dir) = chromium::choose_extension(self.hwnd) {
                     if std::path::Path::new(&dir).join("manifest.json").is_file() {
@@ -1064,14 +1215,41 @@ impl App {
                     }
                 }
             }
-            Action::ChangeExt(i) => {
-                if let Some(ext) = self.extensions.get(i) {
+            Action::ChangeExt(id) => {
+                if let Some(ext) = self.extensions.iter().find(|e| e.id == id) {
                     if let Err(e) = ext.change(self.hwnd, false) {
                         self.notice(e.to_string());
                     }
                 }
             }
             Action::New => self.new_tab(),
+            Action::ToggleRail => {
+                if self.w < 820 && self.prefs.compact_tabs {
+                    self.notice("Widen the window to expand the tab list.");
+                }
+                self.prefs.compact_tabs = !self.prefs.compact_tabs;
+                self.save_prefs();
+                self.layout();
+            }
+            Action::ScrollRail(delta) => {
+                self.manual_scroll = true;
+                self.first = self
+                    .first
+                    .saturating_add_signed(delta as isize)
+                    .min(self.group_tabs().len().saturating_sub(self.rail_slots()));
+            }
+            Action::SetSearch(engine) => {
+                self.prefs.search = engine;
+                self.save_prefs();
+                self.set_panel(Panel::Page);
+                self.notice(format!("Search with {}", engine.label()));
+            }
+            Action::EditSite(index) => self.set_panel(Panel::SiteAddress(index)),
+            Action::MoveSite(index, by) => self.move_site(index, by),
+            Action::SitePage(direction) => {
+                self.site_page = self.site_page.saturating_add_signed(direction as isize);
+            }
+            Action::Submit if self.panel.site_form() => self.save_site_form(),
             Action::NewGroup => {
                 let groups = self.groups();
                 if let Some(name) = self.read_name() {
@@ -1139,13 +1317,24 @@ impl App {
                 }
                 self.load(url);
             }
-            Action::Focus => {
+            Action::Focus | Action::PlaceEdit(_) => {
                 if self.in_servo() {
                     self.new_tab();
-                } else {
-                    self.set_full(false);
+                }
+                let select_all = a == Action::Focus;
+                self.top_edit = self.home() && (select_all || a == Action::PlaceEdit(true));
+                self.set_full(false);
+                if self.panel != Panel::Page {
                     self.set_panel(Panel::Page);
+                } else {
+                    self.layout();
+                }
+                if select_all {
                     self.focus_edit();
+                } else {
+                    unsafe {
+                        let _ = SetFocus(Some(self.edit));
+                    }
                 }
             }
             Action::Submit if self.panel == Panel::Archive => {
@@ -1155,9 +1344,10 @@ impl App {
                 self.do_action(Action::NewGroup)
             }
             Action::Submit => {
-                let mut buf = vec![0u16; 8192];
-                let n = unsafe { GetWindowTextW(self.edit, &mut buf) } as usize;
-                match address(&String::from_utf16_lossy(&buf[..n])) {
+                let Some(input) = edit::submitted_text(self.edit) else {
+                    return;
+                };
+                match self.prefs.search.address(&input) {
                     Ok(link) => self.load(link),
                     Err(e) => self.notice(e),
                 }
@@ -1215,7 +1405,7 @@ impl App {
             }
             Action::Site(engine) => {
                 if !self.home() {
-                    self.set_panel(Panel::ConfirmSite(engine));
+                    self.set_panel(Panel::ConfirmSite(host(&self.current().url), engine));
                 }
             }
             Action::Show(panel) => {
@@ -1225,15 +1415,34 @@ impl App {
                     self.set_panel(panel);
                 }
             }
-            Action::ExitPanel if matches!(self.panel, Panel::Preview | Panel::ClearArchive) => {
-                self.archive.preview = None;
+            Action::ExitPanel
+                if matches!(
+                    self.panel,
+                    Panel::SiteName(..) | Panel::SiteAddress(Some(_)) | Panel::RemoveSite(_)
+                ) =>
+            {
+                self.set_panel(Panel::Sites)
+            }
+            Action::ExitPanel if self.panel == Panel::ResetKeys => self.set_panel(Panel::Keys),
+            Action::ExitPanel if self.panel == Panel::Sources => self.set_panel(Panel::Import),
+            Action::ExitPanel if matches!(self.panel, Panel::Preview | Panel::Reading) => {
+                self.review_back()
+            }
+            Action::ExitPanel if self.panel == Panel::ClearArchive => {
                 self.set_panel(Panel::Archive);
             }
             Action::ExitPanel => {
+                let preserve = self.panel.floating() && edit::modified(self.edit);
                 self.set_full(false);
                 self.set_panel(Panel::Page);
-                self.update_address();
-                self.focus_web();
+                if preserve {
+                    unsafe {
+                        let _ = SetFocus(Some(self.edit));
+                    }
+                } else {
+                    self.update_address();
+                    self.focus_web();
+                }
             }
             Action::Bookmark => self.add("bookmark"),
             Action::Send => self.add("tab"),
@@ -1247,23 +1456,41 @@ impl App {
                     Err(e) => self.pair_status = Some(e),
                 }
             }
-            Action::Full => {
+            Action::Full | Action::Borderless => {
+                let borderless = a == Action::Borderless;
                 self.set_panel(Panel::Page);
                 if self.current().live() {
-                    self.set_full(self.fullscreen.is_none());
+                    let enter = self
+                        .fullscreen
+                        .as_ref()
+                        .is_none_or(|f| f.borderless != borderless);
+                    self.set_full(false);
+                    if enter {
+                        self.enter_screen(borderless);
+                    }
                     self.focus_web();
                 } else {
-                    self.notice("Open a page to use full screen.");
+                    self.notice("Open a page first.");
                 }
             }
             #[cfg(debug_assertions)]
             Action::CloseApp => unsafe {
                 let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
+            Action::Scroll(change) if matches!(self.panel, Panel::Settings | Panel::Addons) => {
+                self.scroll = self
+                    .scroll
+                    .saturating_add_signed(change as isize)
+                    .min(self.menu_tools().len().saturating_sub(self.menu_rows()));
+            }
             Action::Scroll(change) => {
+                self.capture_key = None;
                 let n = match self.panel {
+                    Panel::Keys => commands::COMMANDS.len(),
                     Panel::Archive => self.archive.visible.len(),
+                    Panel::Sources => self.sources.len(),
                     Panel::Extensions => self.extensions.len(),
+                    Panel::Sites => self.prefs.sites.len(),
                     Panel::Groups(true) => self.saved.len(),
                     Panel::Groups(false) => self.groups().len(),
                     _ => self
@@ -1279,122 +1506,8 @@ impl App {
                     .saturating_add_signed(change as isize)
                     .min(n.saturating_sub(self.rows()));
             }
-            Action::Remove(n) => self.set_panel(Panel::Remove(n)),
             Action::Unload => self.set_panel(Panel::Discard),
-            Action::Apply => match self.panel.clone() {
-                Panel::LaunchPlay => self.open_player(),
-                Panel::LeavePlay => {
-                    if let Some(p) = self.player.as_mut() {
-                        p.manual(Profile::Focus);
-                    }
-                    self.tabs = vec![Tab::home()];
-                    self.sel = 0;
-                    self.select(0);
-                }
-                Panel::ClearArchive => {
-                    if let Err(e) = self.archive.clear(&self.base) {
-                        self.notice(e);
-                    } else {
-                        self.prefs.imported_sites.clear();
-                        self.save_prefs();
-                        self.set_panel(Panel::Archive);
-                    }
-                }
-                Panel::Preview => {
-                    let applied = self.archive.apply(
-                        &self.base,
-                        &mut self.library.lock().unwrap(),
-                        &mut self.prefs,
-                        &mut self.saved,
-                    );
-                    self.save_prefs();
-                    match applied {
-                        Ok(summary) => {
-                            self.archive = Default::default();
-                            if let Err(e) = self.archive.load(&self.base) {
-                                self.set_panel(Panel::Settings);
-                                self.notice(e);
-                            } else {
-                                self.set_panel(Panel::Archive);
-                                self.notice(format!("Imported {} links   ·   {} saved groups   ·   {} bookmarks in Library",summary.links,summary.groups,summary.shared));
-                            }
-                        }
-                        Err(e) => self.notice(e),
-                    }
-                }
-                Panel::Install(dir) => {
-                    self.set_panel(Panel::Extensions);
-                    if let Some(p) = self.tabs.iter().find_map(|t| t.page.as_ref()) {
-                        if let Err(e) = p.install(self.hwnd, &dir) {
-                            self.notice(e.to_string());
-                        }
-                    }
-                }
-                Panel::RemoveExt(i) => {
-                    if let Some(ext) = self.extensions.get(i) {
-                        if let Err(e) = ext.change(self.hwnd, true) {
-                            self.notice(e.to_string());
-                        }
-                    }
-                    self.set_panel(Panel::Extensions);
-                }
-                Panel::CloseGroup(g) => {
-                    let active = self.current().group.clone();
-                    let current = self.sel;
-                    let prior_count = self.tabs[..current].iter().filter(|t| t.group != g).count();
-                    self.tabs.retain(|t| t.group != g);
-                    if self.tabs.is_empty() {
-                        self.tabs.push(Tab::home());
-                    }
-                    self.sel = if active == g {
-                        0
-                    } else {
-                        prior_count.min(self.tabs.len() - 1)
-                    };
-                    self.select(self.sel);
-                }
-                Panel::DeleteSaved(i) => {
-                    if i < self.saved.len() {
-                        self.saved.remove(i);
-                    }
-                    self.set_panel(Panel::Groups(true));
-                }
-                Panel::Confirm(mode) => self.route_change(mode, None),
-                Panel::ConfirmSite(engine) => self.route_change(Mode::Auto, Some(engine)),
-                Panel::Remove(n) => {
-                    let result = {
-                        let mut lib = self.library.lock().unwrap();
-                        if let Some(item) = lib
-                            .data
-                            .active(if self.was_tabs { "tab" } else { "bookmark" })
-                            .get(n)
-                        {
-                            lib.update(&item.kind, &item.url, "", true)
-                        } else {
-                            Ok(())
-                        }
-                    };
-                    self.set_panel(Panel::Library(self.was_tabs));
-                    if let Err(e) = result {
-                        self.notice(e);
-                    }
-                }
-                Panel::Discard => {
-                    let mut n = 0;
-                    for (i, t) in self.tabs.iter_mut().enumerate() {
-                        if i != self.sel
-                            && t.ticket != 0
-                            && !t.page.as_ref().is_some_and(|p| p.busy_audio())
-                        {
-                            t.off();
-                            n += 1;
-                        }
-                    }
-                    self.set_panel(Panel::Page);
-                    self.notice(format!("Unloaded {n} tabs. Select one to reload it."));
-                }
-                _ => {}
-            },
+            Action::Apply => self.confirm_panel(),
         }
         self.refresh();
     }
@@ -1412,6 +1525,62 @@ impl App {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        if self.music.playing() {
+            if let Err(e) = self.music.tick() {
+                self.notice(e);
+            }
+            if self.panel == Panel::Music {
+                if let Some(pop) = &self.popup {
+                    pop.refresh();
+                }
+            } else if self.panel == Panel::Settings {
+                self.refresh();
+            }
+        }
+        for t in &mut self.tabs {
+            if t.retry_volume.is_some_and(|at| now >= at) {
+                // The first AudioContext is briefly suspended even on eligible pages.
+                // An odd id marks the one allowed retry, a second failure is final.
+                t.retry_volume = None;
+                if let Some(page) = t.page.as_ref() {
+                    if page
+                        .volume(self.hwnd, t.ticket, t.boost_id, t.volume.level)
+                        .is_err()
+                    {
+                        t.volume.level = t.applied;
+                    }
+                }
+            }
+        }
+        if (self.panel != Panel::DownloadBitwarden || self.host_ticket == 0)
+            && self
+                .bitwarden_job
+                .as_ref()
+                .is_some_and(|job| job.is_finished())
+        {
+            self.bitwarden_ready();
+        }
+        if self.review.as_ref().is_some_and(|job| job.is_finished()) {
+            let result = self
+                .review
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err("Unable to prepare a preview.".into()));
+            // Leaving the preview before the read completes discards its result.
+            if self.panel == Panel::Reading {
+                match result {
+                    Ok(archive) => {
+                        self.archive = archive;
+                        self.set_panel(Panel::Preview);
+                    }
+                    Err(e) => {
+                        self.review_back();
+                        self.notice(e);
+                    }
+                }
+            }
+        }
         self.update_full_exit();
         if self.pending_save.is_some_and(|until| now >= until) {
             self.store_tabs();
@@ -1425,6 +1594,7 @@ impl App {
             .as_mut()
             .is_some_and(|p| p.update(self.active, self.minimized, now));
         let mut retry = None;
+        let opener = self.current().opener;
         for (i, t) in self.tabs.iter_mut().enumerate() {
             if let Some(s) = &mut t.servo {
                 match s.poll(self.hwnd) {
@@ -1443,14 +1613,19 @@ impl App {
                     _ => {}
                 }
             }
-            if self.prefs.saver && t.hidden.is_some_and(|at| now.duration_since(at) >= DELAY) {
+            if self.prefs.saver
+                && opener != Some(t.ticket)
+                && t.parked.is_none()
+                && (i != self.sel || self.player.is_none())
+                && t.hidden.is_some_and(|at| now.duration_since(at) >= DELAY)
+            {
                 if let Some(p) = t.page.as_mut() {
                     let _ = p.suspend(self.hwnd, t.ticket, false);
                 }
             }
         }
         if let Some(url) = retry {
-            if self.auto_retry(&url) {
+            if self.prefs.mode == Mode::Auto {
                 self.load(url);
                 self.notice("Servo could not start. Using Chromium.");
             }
@@ -1484,6 +1659,18 @@ impl App {
         if self.player.as_ref().is_some_and(|p| p.needs_clock()) {
             want(1000);
         }
+        if self.music.playing() {
+            want(if self.panel == Panel::Music { 300 } else { 500 });
+        }
+        if self.tabs.iter().any(|t| t.retry_volume.is_some()) {
+            want(250);
+        }
+        if self.bitwarden_job.is_some() {
+            want(250);
+        }
+        if self.review.is_some() {
+            want(60);
+        }
         if self.pairing.is_some() {
             want(1000);
         }
@@ -1493,11 +1680,14 @@ impl App {
         if self.pending_save.is_some() {
             want(1000);
         }
-        for t in &self.tabs {
+        for (i, t) in self.tabs.iter().enumerate() {
             if let Some(s) = &t.servo {
                 want(if s.attached() { 2500 } else { 60 });
             }
             if self.prefs.saver
+                && self.current().opener != Some(t.ticket)
+                && t.parked.is_none()
+                && (i != self.sel || self.player.is_none())
                 && t.page.as_ref().is_some_and(|p| !p.suspended)
                 && t.hidden.is_some()
             {
@@ -1520,32 +1710,6 @@ impl App {
             self.next_tick = delay;
         }
     }
-    fn sync_servo(&mut self) {
-        let mut changed = false;
-        for t in &mut self.tabs {
-            if let Some((url, title)) = t
-                .servo
-                .as_ref()
-                .and_then(|s| s.bar.as_ref())
-                .and_then(|b| b.take())
-            {
-                self.servo_seen.insert(host(&url));
-                if t.url != url || t.title != title {
-                    if host(&t.url) != host(&url) {
-                        t.why = "The existing tab kept its engine during navigation.";
-                    }
-                    t.url = url;
-                    t.title = title;
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            self.pending_save
-                .get_or_insert_with(|| Instant::now() + Duration::from_millis(600));
-            self.refresh();
-        }
-    }
     pub fn event(&mut self, event: Event) {
         let check_origin = self.fullscreen.is_some()
             && matches!(
@@ -1556,47 +1720,103 @@ impl App {
                     | Event::Failed(_)
                     | Event::Exited(_)
             );
-        let persist = matches!(
-            &event,
-            Event::Popup(_, _)
-                | Event::Restore
-                | Event::Action(
-                    Action::New
-                        | Action::NewGroup
-                        | Action::Close(_)
-                        | Action::CloseCurrent
-                        | Action::Select(_)
-                        | Action::Cycle(_)
-                        | Action::OpenGroup(_)
-                        | Action::SaveGroup
-                        | Action::MoveGroup(_)
-                        | Action::Go(_)
-                        | Action::Home
-                        | Action::Apply
-                        | Action::Focus
-                        | Action::Submit
-                        | Action::Mode(_)
-                        | Action::Reload
-                )
-        );
+        let persist =
+            (self.player.is_some() && !self.isolated && matches!(&event, Event::Action(_)))
+                || matches!(
+                    &event,
+                    Event::WindowClosed(_)
+                        | Event::Restore
+                        | Event::Action(
+                            Action::Play
+                                | Action::New
+                                | Action::NewGroup
+                                | Action::Close(_)
+                                | Action::CloseCurrent
+                                | Action::Select(_)
+                                | Action::Cycle(_)
+                                | Action::OpenGroup(_)
+                                | Action::OpenExtensionLink(_)
+                                | Action::SaveGroup
+                                | Action::MoveGroup(_)
+                                | Action::Go(_)
+                                | Action::Home
+                                | Action::Apply
+                                | Action::Focus
+                                | Action::PlaceEdit(_)
+                                | Action::Submit
+                                | Action::Mode(_)
+                                | Action::Reload
+                        )
+                );
         match event {
-            Event::Extensions(r) => {
-                match r {
-                    Ok(v) => {
-                        let enabled = v.iter().any(|e| e.enabled);
-                        if enabled != self.prefs.has_extensions {
-                            self.prefs.has_extensions = enabled;
-                            self.save_prefs();
-                        }
-                        if self.panel == Panel::Extensions {
-                            self.extensions = v;
+            Event::ExtensionAction(id, entry) => {
+                self.extension_query = None;
+                if !self.private
+                    && !self.isolated
+                    && entry.url(&id).is_some()
+                    && self.prefs.bitwarden_id.as_ref() != Some(&id)
+                {
+                    self.prefs.extension_actions.insert(id, entry);
+                    self.save_prefs();
+                }
+            }
+            Event::BitwardenAdded(result) => {
+                self.adding_bitwarden = false;
+                match result {
+                    Ok((id, action)) => {
+                        self.prefs.extension_actions.insert(id.clone(), action);
+                        self.prefs.bitwarden_id = Some(id);
+                        self.prefs.has_extensions = true;
+                        self.save_prefs();
+                        if self.panel == Panel::DownloadBitwarden {
+                            self.bitwarden();
+                        } else {
+                            self.query_extensions();
+                            self.notice("Bitwarden installed. Open it from Extensions.");
                         }
                     }
-                    Err(e) if self.panel == Panel::Extensions => self.notice(e),
-                    _ => {}
+                    Err(e) => {
+                        if self.panel == Panel::DownloadBitwarden {
+                            self.set_panel(Panel::Extensions);
+                        }
+                        self.notice(e);
+                    }
                 }
                 self.refresh();
             }
+            Event::VaultReady(id, result) => {
+                if self.panel == Panel::Vault && id == self.vault_ticket {
+                    match result {
+                        Ok(v) => {
+                            self.vault = Some(v);
+                            self.layout();
+                            if self.active {
+                                if let Some(v) = self.vault.as_ref() {
+                                    v.focus();
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            self.set_panel(Panel::Extensions);
+                            self.notice(e);
+                        }
+                    }
+                    self.refresh();
+                }
+            }
+            Event::VaultClosed(id, failed)
+                if id == self.vault_ticket && self.panel == Panel::Vault =>
+            {
+                if failed {
+                    self.set_panel(Panel::Extensions);
+                    self.notice("WebView2 could not open this extension page.");
+                    self.refresh();
+                } else {
+                    self.do_action(Action::ExitPanel);
+                }
+            }
+            Event::VaultClosed(..) => {}
+            Event::Extensions(request, result) => self.receive_extensions(request, result),
             Event::Updated(r) => {
                 if let Err(e) = r {
                     self.notice(format!("Extension change failed. {e}"));
@@ -1628,6 +1848,9 @@ impl App {
                     Ok(env) => {
                         let _ = chromium::observe(self.hwnd, &env);
                         self.env = Some(env);
+                        if self.host_ticket != 0 {
+                            self.init_edge(self.host_ticket);
+                        }
                         let waiting = self
                             .tabs
                             .iter()
@@ -1641,6 +1864,9 @@ impl App {
                         }
                     }
                     Err(e) => {
+                        if self.host_ticket != 0 {
+                            self.extension_host_error(e.clone());
+                        }
                         for t in &mut self.tabs {
                             if t.engine == Some(Engine::Chromium) && t.loading {
                                 t.fail(format!("WebView2 unavailable. {e}"));
@@ -1655,6 +1881,23 @@ impl App {
                     if !self.chromium_pids.contains(&p.pid) {
                         self.chromium_pids.push(p.pid);
                     }
+                }
+                if let Some((source, request)) = self.pending_windows.remove(&id) {
+                    self.finish_window(id, source, request, res);
+                    self.schedule();
+                    return;
+                }
+                if id == self.host_ticket && id != 0 {
+                    self.host_ticket = 0;
+                    match res {
+                        Ok(page) => {
+                            self.extension_host = Some(page);
+                            self.query_extensions();
+                            self.refresh();
+                        }
+                        Err(e) => self.extension_host_error(e),
+                    }
+                    return;
                 }
                 let Some(i) = self.tab_index(id) else {
                     drop(res);
@@ -1678,17 +1921,17 @@ impl App {
                     Err(e) => t.fail(format!("Unable to open Chromium. {e}")),
                 }
                 self.layout();
-                if self.player.is_none()
+                if !self.isolated
+                    && !self.private
                     && self.tabs[i].page.is_some()
                     && self.tabs.iter().filter(|t| t.page.is_some()).count() == 1
                 {
-                    if let Some(p) = self.tabs[i].page.as_ref() {
-                        let _ = p.extensions(self.hwnd);
-                    }
+                    self.query_extensions();
                 }
                 if self.sel == i
                     && self.panel == Panel::Page
                     && self.active
+                    && !edit::modified(self.edit)
                     && unsafe { GetFocus() } != self.edit
                 {
                     self.focus_web();
@@ -1728,10 +1971,12 @@ impl App {
                                 "The existing tab kept its engine during navigation.";
                         }
                         self.tabs[i].url = url;
-                        self.pending_save = Some(Instant::now() + Duration::from_millis(600));
+                        self.pending_save
+                            .get_or_insert_with(|| Instant::now() + Duration::from_millis(600));
                     }
                     if i == self.sel
-                        && !matches!(self.panel, Panel::Groups(_) | Panel::Archive)
+                        && !self.panel.uses_edit()
+                        && !edit::modified(self.edit)
                         && unsafe { GetFocus() } != self.edit
                     {
                         self.update_address();
@@ -1739,16 +1984,19 @@ impl App {
                     self.refresh();
                 }
             }
-            Event::Loading(id) => {
+            Event::Loading(id, navigation) => {
+                self.cancel_windows(id);
                 if let Some(i) = self.tab_index(id) {
-                    self.tabs[i].loading = true;
+                    self.tabs[i].begin_navigation(navigation);
                     self.refresh();
                 }
             }
-            Event::Loaded(id, ok) => {
+            Event::Loaded(id, navigation, ok) => {
                 if let Some(i) = self.tab_index(id) {
-                    self.tabs[i].loading = false;
-                    if let Some(p) = &mut self.player {
+                    if !self.tabs[i].finish_navigation(navigation) {
+                        return;
+                    }
+                    if let Some(p) = self.player.as_mut().filter(|_| i == self.sel) {
                         let launch = std::mem::take(&mut p.pending_full);
                         if launch && ok && i == self.sel && self.active && self.panel == Panel::Page
                         {
@@ -1762,12 +2010,38 @@ impl App {
                     self.refresh();
                 }
             }
+            Event::Volume(ticket, token, result) => {
+                if let Some(i) = self.tab_index(ticket) {
+                    let t = &mut self.tabs[i];
+                    if t.boost_id != token {
+                        return;
+                    }
+                    if result == 1 {
+                        t.applied = t.volume.level;
+                    } else if result == -2 && token & 1 == 0 {
+                        t.boost_id |= 1;
+                        t.retry_volume = Some(Instant::now() + Duration::from_millis(250));
+                    } else {
+                        t.volume.level = t.applied;
+                        t.volume.boost |= t.applied > 100;
+                        if i == self.sel && self.panel == Panel::Volume {
+                            self.notice(match result {
+                                -2 => "Click Play on the video, then try again.",
+                                -1 => "Protected or cross-site audio cannot be adjusted.",
+                                _ => "Play audio or video on this page first.",
+                            });
+                        }
+                    }
+                    self.refresh();
+                }
+            }
             Event::Suspended(id, ok) => {
                 if let Some(i) = self.tab_index(id) {
                     if let Some(p) = &mut self.tabs[i].page {
                         p.pending = false;
                         p.suspended = ok;
                         if !ok
+                            && i == self.sel
                             && self
                                 .player
                                 .as_ref()
@@ -1781,14 +2055,15 @@ impl App {
                     self.refresh();
                 }
             }
-            Event::Popup(id, url) => {
-                if self.tab_index(id).is_some() {
-                    if self.player.is_some() {
-                        self.notice("Play keeps one page open. Pop-up blocked.");
+            Event::NewWindow(id, request) => self.request_window(id, request),
+            Event::WindowClosed(id) => self.window_closed(id),
+            Event::ExtensionLink(id, url) => {
+                if self.panel == Panel::Vault {
+                    // Extensions may start welcome links during setup. Keep these
+                    // separate from website requests and require a native click.
+                    if let Some(v) = self.vault.as_mut().filter(|_| id == self.vault_ticket) {
+                        v.external_link = Some(url);
                         self.refresh();
-                    } else {
-                        self.new_tab();
-                        self.load(url);
                     }
                 }
             }
@@ -1798,6 +2073,9 @@ impl App {
                     && !self.resting()
                 {
                     if full {
+                        if self.fullscreen.as_ref().is_some_and(|s| s.borderless) {
+                            self.set_full(false);
+                        }
                         if self.fullscreen.is_none() {
                             self.set_full(true);
                             self.video = self.fullscreen.is_some();
@@ -1808,6 +2086,7 @@ impl App {
                 }
             }
             Event::Failed(id) => {
+                self.cancel_windows(id);
                 if let Some(i) = self.tab_index(id) {
                     self.tabs[i].fail("The web process stopped. Reload to continue.".into());
                     self.layout();
@@ -1835,6 +2114,7 @@ impl Drop for App {
     fn drop(&mut self) {
         self.sync_servo();
         self.store_tabs();
+        self.pending_windows.clear();
         self.tabs.clear();
         self.pairing = None;
         if !self.edit_font.is_invalid() {

@@ -3,6 +3,7 @@ use crate::{
     state::Tab,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path};
 
 pub const DEFAULT: &str = "Main";
@@ -14,6 +15,17 @@ pub struct Link {
 }
 impl Link {
     pub fn from_tab(t: &Tab) -> Self {
+        // A blank popup is a live WebView, never a restorable address. Do
+        // not replay long transient redirects or common sign-in callbacks.
+        if (!t.url.is_empty() && !web(&t.url))
+            || (t.opener.is_some() && crate::model::sensitive(&t.url))
+        {
+            return Self {
+                title: "New tab".into(),
+                url: String::new(),
+                group: t.group.clone(),
+            };
+        }
         Self {
             title: t.title.clone(),
             url: t.url.clone(),
@@ -37,10 +49,11 @@ pub fn group_name(raw: &str) -> Option<String> {
     let name: String = raw
         .trim()
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        .filter(|&c| !crate::model::display_control(c))
         .take(36)
         .collect();
-    (!name.is_empty()).then_some(name)
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 pub fn distinct(used: &[String], name: &str) -> String {
     if !used.iter().any(|n| n == name) {
@@ -55,7 +68,114 @@ pub fn distinct(used: &[String], name: &str) -> String {
     }
     unreachable!()
 }
+pub const PENDING: &str = "PendingGroups.json";
+
+#[derive(Serialize, Deserialize)]
+struct Recovery {
+    #[serde(flatten)]
+    session: Session,
+    // Old recovery files stored the session alone.
+    #[serde(default)]
+    archive_digest: Option<String>,
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn archive_matches(base: &Path, expected: &str) -> Result<bool, String> {
+    let mut file = match fs::File::open(base.join("Imported.json")) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut hash = Sha256::new();
+    io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", hash.finalize()) == expected)
+}
+
+pub fn require_saved_groups(base: &Path) -> Result<(), String> {
+    if base.join(PENDING).try_exists().map_err(|e| e.to_string())? {
+        return Err(
+            "A previous import is awaiting recovery. Reopen Sable before changing the archive."
+                .into(),
+        );
+    }
+    Ok(())
+}
 impl Session {
+    /// An import affects both the archive and the session. Recover only saved
+    /// snapshots if a previous session write was interrupted or superseded.
+    pub fn open_profile(base: &Path) -> Result<Self, String> {
+        let file = base.join("Session.json");
+        let mut session = Self::read(&file)?;
+        let pending = base.join(PENDING);
+        if !pending.try_exists().map_err(|e| e.to_string())? {
+            return Ok(session);
+        }
+        let bytes = fs::read(&pending).map_err(|e| e.to_string())?;
+        let record: Recovery =
+            serde_json::from_slice(&bytes).map_err(|_| "Cannot read the import recovery file.")?;
+        let queued = record.session;
+        queued.validate()?;
+        if let Some(digest) = record.archive_digest {
+            if !archive_matches(base, &digest)? {
+                // Interrupted before the archive was committed. Keep the old session.
+                fs::remove_file(pending).map_err(|e| e.to_string())?;
+                return Ok(session);
+            }
+        }
+        if !queued.open.is_empty() || queued.saved.len() > 2000 {
+            return Err("Invalid pending groups. Your session was preserved.".into());
+        }
+        let n = session.saved.len();
+        for mut group in queued.saved {
+            // Replay is idempotent even if recovery previously resolved a
+            // name collision and the process exited before removing the file.
+            let original = group.name.clone();
+            let prefix = original.chars().take(26).collect::<String>();
+            for i in 1usize.. {
+                if i > 1 {
+                    group.name = format!("{prefix} ({i})");
+                }
+                if session.saved.contains(&group) {
+                    break;
+                }
+                if !session.saved.iter().any(|g| g.name == group.name) {
+                    session.saved.push(group);
+                    break;
+                }
+            }
+        }
+        if n != session.saved.len() {
+            session.write(&file)?;
+        }
+        fs::remove_file(pending).map_err(|e| e.to_string())?;
+        Ok(session)
+    }
+    pub fn publish_import(base: &Path, archive: &[u8], groups: &[Snapshot]) -> Result<(), String> {
+        require_saved_groups(base)?;
+        let pending = base.join(PENDING);
+        if !groups.is_empty() {
+            let entry = Recovery {
+                session: Self {
+                    saved: groups.to_vec(),
+                    ..Default::default()
+                },
+                archive_digest: Some(digest(archive)),
+            };
+            entry.session.validate()?;
+            let bytes = serde_json::to_vec(&entry).map_err(|e| e.to_string())?;
+            write_atomic(&pending, &bytes).map_err(|e| e.to_string())?;
+        }
+        if let Err(error) = write_atomic(&base.join("Imported.json"), archive) {
+            if !groups.is_empty() {
+                let _ = fs::remove_file(pending);
+            }
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
     pub fn read(file: &Path) -> Result<Self, String> {
         let bytes = match fs::read(file) {
             Ok(b) => b,
@@ -64,22 +184,29 @@ impl Session {
         };
         let s: Session = serde_json::from_slice(&bytes)
             .map_err(|_| "Cannot read Session.json. Your saved tabs have been preserved.")?;
-        if s.open
+        s.validate()?;
+        Ok(s)
+    }
+    fn validate(&self) -> Result<(), String> {
+        if self
+            .open
             .iter()
-            .chain(s.saved.iter().flat_map(|g| g.tabs.iter()))
+            .chain(self.saved.iter().flat_map(|g| g.tabs.iter()))
             .any(|link| {
                 (!link.url.is_empty() && !web(&link.url))
                     || group_name(&link.group).as_ref() != Some(&link.group)
             })
-            || s.saved
+            || self
+                .saved
                 .iter()
-                .any(|g| g.tabs.is_empty() || group_name(&g.name).is_none())
+                .any(|g| g.tabs.is_empty() || group_name(&g.name).as_ref() != Some(&g.name))
         {
             return Err("This session contains a link or tab group Sable cannot open.".into());
         }
-        Ok(s)
+        Ok(())
     }
     pub fn write(&self, file: &Path) -> Result<(), String> {
+        self.validate()?;
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         write_atomic(file, &bytes).map_err(|e| e.to_string())
     }
@@ -124,16 +251,104 @@ mod tests {
         assert_eq!(b.active, 1);
         assert_eq!(b.tabs.len(), 2);
         s.saved.push(b);
-        let path = std::env::current_dir()
-            .unwrap()
-            .join("target")
-            .join(format!("session-{}.json", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Session.json");
         s.write(&path).unwrap();
         assert_eq!(Session::read(&path).unwrap(), s);
+        let valid = fs::read(&path).unwrap();
         s.open[1].url = "file:///Windows".into();
-        s.write(&path).unwrap();
+        assert!(s.write(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), valid);
+        // A damaged or externally edited file must still be rejected on load.
+        let invalid = serde_json::to_vec(&s).unwrap();
+        fs::write(&path, &invalid).unwrap();
         assert!(Session::read(&path).is_err());
-        let _ = fs::remove_file(path);
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+    }
+    #[test]
+    fn recover_only_missing_imports_preserves_active_tab_and_user_saved_groups() {
+        let dir =
+            crate::private::Scratch::new(&std::env::current_dir().unwrap().join("target")).unwrap();
+        let s = Session {
+            open: vec![
+                link("Main", "https://example.com/"),
+                link("Main", "https://example.net/"),
+            ],
+            active: 1,
+            saved: vec![],
+        };
+        let own = s.snapshot("Personal".into()).unwrap();
+        let imported = s.snapshot("Imported".into()).unwrap();
+        let mut old = s.clone();
+        old.saved.push(own.clone());
+        old.write(&dir.path().join("Session.json")).unwrap();
+        // An older version may have left a plain Session as its recovery file.
+        Session {
+            saved: vec![own.clone(), imported.clone()],
+            ..Default::default()
+        }
+        .write(&dir.path().join(PENDING))
+        .unwrap();
+        let restored = Session::open_profile(dir.path()).unwrap();
+        assert_eq!(restored.open, s.open);
+        assert_eq!(restored.active, 1);
+        assert_eq!(restored.saved, vec![own, imported]);
+        assert!(!dir.path().join(PENDING).exists());
+        assert_eq!(restored, Session::open_profile(dir.path()).unwrap());
+    }
+    #[test]
+    fn interrupted_publication_never_mixes_the_wrong_archive_or_repeats_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let old = Snapshot {
+            name: "Group".into(),
+            tabs: vec![link("Main", "https://one.example/")],
+            active: 0,
+        };
+        let imported = Snapshot {
+            name: "Group".into(),
+            tabs: vec![link("Main", "https://two.example/")],
+            active: 0,
+        };
+        let saved = Session {
+            saved: vec![old],
+            ..Default::default()
+        };
+        saved.write(&base.join("Session.json")).unwrap();
+        Session::publish_import(base, b"new", std::slice::from_ref(&imported)).unwrap();
+        let journal = fs::read(base.join(PENDING)).unwrap();
+        assert!(Session::publish_import(base, b"other", &[]).is_err());
+        assert_eq!(fs::read(base.join("Imported.json")).unwrap(), b"new");
+        // Simulate exit between the journal and archive replaces.
+        fs::write(base.join("Imported.json"), b"old").unwrap();
+        assert_eq!(saved, Session::open_profile(base).unwrap());
+        Session::publish_import(base, b"new", &[imported]).unwrap();
+        let once = Session::open_profile(base).unwrap();
+        assert_eq!(once.saved.len(), 2);
+        assert_eq!(once.saved[1].name, "Group (2)");
+        // Simulate exit after saving Session.json but before acknowledging it.
+        fs::write(base.join(PENDING), journal).unwrap();
+        assert_eq!(Session::open_profile(base).unwrap(), once);
+        assert!(!base.join(PENDING).exists());
+    }
+
+    #[test]
+    fn group_name_at_a_space_boundary_roundtrips_and_invalid_updates_are_rejected() {
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join("Session.json");
+        let label = "中".repeat(35);
+        let clean = group_name(&format!("{label} end")).unwrap();
+        assert_eq!(clean, label);
+        let mut session = Session {
+            open: vec![link(&clean, "https://example.org/")],
+            ..Default::default()
+        };
+        session.write(&path).unwrap();
+        let old = Session::read(&path).unwrap();
+        assert_eq!(old, session);
+        session.open[0].url = "file:///local".into();
+        assert!(session.write(&path).is_err());
+        assert_eq!(Session::read(&path).unwrap(), old);
     }
     #[test]
     fn restored_names_are_unique() {

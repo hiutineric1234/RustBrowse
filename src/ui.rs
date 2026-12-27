@@ -1,3 +1,7 @@
+mod floating;
+mod home;
+mod menu;
+mod rail;
 use crate::player::Profile;
 use crate::{
     model::{host, Engine, Mode},
@@ -86,7 +90,7 @@ impl App {
         if self.minimized {
             return;
         }
-        let live = self.panel == Panel::Page && self.current().live() && !self.resting();
+        let live = self.panel.shows_page() && self.current().live() && !self.resting();
         let mut bounds = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut bounds);
@@ -102,14 +106,14 @@ impl App {
         let mut p = Canvas::new(dc, bounds.right, height, self.scale);
         p.fill(bx(0, 0, self.w + 2, self.h + 2), self.bg());
         if !live && self.panel != Panel::Sync {
-            let mid = self.w / 2;
+            let mid = (self.w + self.rail_width()) / 2;
             let y = self.home_y();
             let oled = self.prefs.oled;
             if !oled {
                 p.glow(bx(mid - 750, y - 490, 1150, 820), 0x87216470);
                 p.glow(bx(mid - 95, y - 210, 840, 770), 0x723d3676);
             }
-            if self.panel == Panel::Page && self.home() {
+            if self.panel.shows_page() && self.home() {
                 p.glow(
                     bx(mid - 363, y - 260, 532, 346),
                     if oled { 0x52226358 } else { 0x6230a887 },
@@ -118,7 +122,7 @@ impl App {
                     bx(mid - 60, y - 196, 430, 348),
                     if oled { 0x5542346c } else { 0x6a775da1 },
                 );
-            } else if self.panel != Panel::Page || self.resting() {
+            } else if !self.panel.shows_page() || self.resting() {
                 p.glow(
                     bx(mid - 515, 60, 674, 436),
                     if oled { 0x541a5452 } else { 0x4244a98d },
@@ -137,21 +141,45 @@ impl App {
             }
         }
         if !live {
-            match self.panel.clone() {
+            let shown = if self.panel.floating() {
+                Panel::Page
+            } else {
+                self.panel.clone()
+            };
+            match shown {
                 Panel::Page if self.resting() => self.rest_ui(&mut p),
                 Panel::Page if self.home() => self.home_ui(&mut p),
                 Panel::Profiles => self.profile_ui(&mut p),
                 Panel::Page => self.wait_ui(&mut p),
                 Panel::Groups(saved) => self.group_ui(&mut p, saved),
+                Panel::Import => self.import_ui(&mut p),
+                Panel::Sources => self.sources_ui(&mut p),
+                Panel::Reading => {
+                    let (x, y, w) = self.heading(&mut p, "Preparing preview");
+                    p.text(bx(x,y+70,w,40),"Reading local links and checking for duplicates. Nothing has been imported.",15,false,SOFT,false);
+                    self.btn(
+                        &mut p,
+                        bx(x, y + 136, 136, 42),
+                        "Cancel",
+                        Action::ExitPanel,
+                        0,
+                    );
+                }
                 Panel::Archive => self.archive_ui(&mut p),
                 Panel::Preview => self.preview_ui(&mut p),
                 Panel::Library(tabs) => self.library_ui(&mut p, tabs),
                 Panel::Sync => self.sync_ui(&mut p),
                 Panel::Engines => self.engines_ui(&mut p),
-                Panel::Settings => self.settings_ui(&mut p),
                 Panel::Extensions => self.extensions_ui(&mut p),
+                Panel::Search => self.search_ui(&mut p),
+                Panel::Keys => self.keys_ui(&mut p),
+                Panel::Sites => self.sites_ui(&mut p),
+                Panel::SiteAddress(_) | Panel::SiteName(..) => self.site_form_ui(&mut p),
                 other => self.confirm_ui(&mut p, other),
             }
+        }
+        if self.rail_width() > 0 && !live {
+            self.rail_ui(&mut p);
         }
         if let Some((msg, _)) = &self.toast {
             let width = (self.w - 80).min((msg.chars().count() as i32 * 8 + 54).clamp(235, 664));
@@ -161,6 +189,15 @@ impl App {
             p.glass(a, 11, 0x436855);
             p.glass(a.inner(1), 10, 0x13291e);
             p.text(a.inner(6), msg, 13, true, 0xc2e6d4, true);
+        }
+        // Paint only two narrow strips around a live renderer. No full-window
+        // back buffer is needed for tab hover, title updates or scrolling.
+        if live && self.rail_width() > 0 {
+            drop(p);
+            let wd = (self.rail_width() as f32 * self.scale).round() as i32;
+            let mut tabs = Canvas::new(dc, wd, bounds.bottom, self.scale);
+            tabs.below(self.header());
+            self.rail_ui(&mut tabs);
         }
     }
     fn header_ui(&mut self, p: &mut Canvas) {
@@ -173,180 +210,43 @@ impl App {
             base,
         );
         let groups = bx(10, 8, 124, 32);
-        let hit = self.target(groups, Action::Show(Panel::Groups(false)));
-        let surface = if hit {
-            HOT
-        } else if matches!(self.panel, Panel::Groups(_)) {
-            TINT
-        } else {
-            base
-        };
-        if surface != base {
-            p.glass(groups, 9, surface);
-        }
-        p.logo(27, 24, 10, surface, MINT);
-        p.text(
-            bx(46, 7, 63, 34),
-            &self.current().group,
-            14,
-            true,
-            fg,
-            false,
-        );
-        p.icon("down", 119, 24, SOFT);
-        p.fill(bx(140, 15, 1, 18), STROKE);
-        let play_width = if w >= 920 { 87 } else { 43 };
-        let available = w - 146 - 371 - 44 - play_width;
-        let indices = self.group_tabs();
-        let total = indices.len();
-        let current = indices.iter().position(|i| *i == self.sel).unwrap_or(0);
-        let slots = (available / 110).max(1) as usize;
-        self.first = self.first.min(total.saturating_sub(slots)).min(current);
-        if current >= self.first + slots {
-            self.first = current + 1 - slots;
-        }
-        let count = total.min(slots);
-        let width = (available / count.max(1) as i32).min(208);
-        let mut x = 148;
-        for &i in indices.iter().skip(self.first).take(slots) {
-            let a = bx(x, 7, width - 4, 34);
-            let hot = self.target(a, Action::Select(i));
-            let close = bx(x + width - 34, 12, 24, 24);
-            let active = i == self.sel;
-            if active || hot {
-                p.glass(a, 10, if active { self.field() } else { 0x161e1b });
-            }
-            let t = &self.tabs[i];
-            let ink = if active { fg } else { SOFT };
-            if t.url.is_empty() {
-                p.logo(
-                    a.x + 17,
-                    24,
-                    7,
-                    if active { self.field() } else { base },
-                    MINT,
-                );
-            } else if t.ticket == 0 || t.page.as_ref().is_some_and(|e| e.suspended) {
-                p.icon("pause", a.x + 17, 24, SUB);
-            } else {
-                p.circle(
-                    (a.x + 16) as f32,
-                    24.,
-                    4.,
-                    if t.engine == Some(Engine::Servo) {
-                        MINT
-                    } else {
-                        0x94b1ed
-                    },
-                );
-            }
+        if self.private {
+            p.glass(groups, 10, 0x332946);
+            p.icon("private", groups.x + 19, 24, 0xd1c1ff);
             p.text(
-                bx(x + 31, 7, width - 69, 34),
-                &t.title,
-                13,
-                active,
-                ink,
-                false,
-            );
-            let hovered = self.target(close, Action::Close(i));
-            if hovered {
-                p.glass(close, 7, HOT);
-            }
-            p.icon(
-                "close",
-                close.mid(),
-                close.cy(),
-                if hovered { fg } else { SOFT },
-            );
-            x += width;
-        }
-        self.icon_button(p, bx(x + 1, 8, 30, 32), "new", Action::New, false);
-        if total > slots {
-            let r = bx(w - 409 - play_width, 8, 36, 32);
-            if self.target(r, Action::Cycle(true)) {
-                p.glass(r, 9, HOT);
-            }
-            p.text(
-                r,
-                &format!("{}/{}", current + 1, total),
-                12,
-                false,
-                SOFT,
+                bx(groups.x + 38, 7, 84, 34),
+                "Incognito",
+                14,
                 true,
-            );
-        }
-        let play = bx(w - 365 - play_width, 8, play_width - 7, 32);
-        let hover = self.target(play, Action::Play);
-        p.glass(play, 10, if hover { 0x403956 } else { 0x25203c });
-        p.icon("game", play.x + 18, 24, 0xd0c6ff);
-        if play_width > 60 {
-            p.text(
-                bx(play.x + 36, 8, 43, 32),
-                "Play",
-                13,
-                true,
-                0xe4deff,
+                0xe1d6ff,
                 false,
             );
-        }
-        let engine = bx(w - 365, 8, 126, 32);
-        let ehot = self.target(engine, Action::Show(Panel::Engines));
-        let is_lite = self.prefs.mode == Mode::Lite;
-        let name = if is_lite {
-            "Servo · Off"
         } else {
-            self.prefs.mode.label()
-        };
-        p.glass(
-            engine,
-            10,
-            if ehot || self.panel == Panel::Engines {
+            let hit = self.target(groups, Action::Show(Panel::Groups(false)));
+            let surface = if hit {
                 HOT
+            } else if matches!(self.panel, Panel::Groups(_)) {
+                TINT
             } else {
-                self.field()
-            },
-        );
-        p.circle(
-            (engine.x + 15) as f32,
-            24.,
-            3.5,
-            if is_lite {
-                MINT
-            } else if self.prefs.mode == Mode::Auto {
-                PEACH
-            } else {
-                0x94b1ed
-            },
-        );
-        p.text(bx(engine.x + 26, 8, 79, 32), name, 13, true, fg, false);
-        p.icon("down", engine.x + 110, 24, SOFT);
-        let oled = bx(w - 230, 8, 82, 32);
-        let hover = self.target(oled, Action::ToggleOled);
-        let b = if hover {
-            HOT
-        } else if self.prefs.oled {
-            TINT
-        } else {
-            self.field()
-        };
-        let ink = if self.prefs.oled { MINT } else { SOFT };
-        p.glass(oled, 10, b);
-        p.logo(oled.x + 17, 24, 7, b, ink);
-        p.text(bx(oled.x + 31, 8, 48, 32), "OLED", 13, true, ink, false);
-        let sync = bx(w - 140, 8, 82, 32);
-        if self.target(sync, Action::Sync) || self.panel == Panel::Sync {
-            p.glass(sync, 10, HOT);
+                base
+            };
+            if surface != base {
+                p.glass(groups, 9, surface);
+            }
+            p.logo(27, 24, 10, surface, MINT);
+            p.text(
+                bx(46, 7, 63, 34),
+                &self.current().group,
+                14,
+                true,
+                fg,
+                false,
+            );
+            p.icon("down", 119, 24, SOFT);
         }
-        p.icon("sync", sync.x + 17, 24, SOFT);
-        p.text(bx(sync.x + 32, 8, 48, 32), "Sync", 14, true, fg, false);
-        self.icon_button(
-            p,
-            bx(w - 48, 7, 36, 34),
-            "more",
-            Action::Show(Panel::Settings),
-            false,
-        );
-        if self.in_servo() && self.panel == Panel::Page {
+        p.fill(bx(140, 15, 1, 18), STROKE);
+        self.tools_header(p);
+        if self.in_servo() && self.panel.shows_page() {
             return;
         }
         p.band(
@@ -358,11 +258,19 @@ impl App {
             bx(0, HEADER - 1, w + 2, 1),
             if self.prefs.oled { 0x1a211e } else { STROKE },
         );
-        if self.panel != Panel::Page {
+        if !self.panel.shows_page() {
             self.icon_button(p, bx(12, TOP + 6, 36, 36), "back", Action::ExitPanel, false);
             p.text(
                 bx(58, TOP + 5, w - 162, 38),
-                "Back to browser",
+                match self.panel {
+                    Panel::Sources => "Back to import",
+                    Panel::Preview | Panel::Reading if !self.sources.is_empty() => {
+                        "Back to profiles"
+                    }
+                    Panel::Preview | Panel::Reading => "Back to import",
+                    Panel::ClearArchive => "Back to imported data",
+                    _ => "Back to browser",
+                },
                 14,
                 false,
                 SOFT,
@@ -403,14 +311,18 @@ impl App {
         } else {
             self.address_rect()
         };
-        let active = unsafe { GetFocus() } == self.edit && !self.home();
-        let hover = self.target(rect, Action::Focus);
+        let active = unsafe { GetFocus() } == self.edit && (!self.home() || self.top_edit);
+        let hover = self.target(rect, Action::PlaceEdit(true));
         p.field(rect, 13, self.field(), active || hover);
-        if self.home() {
+        if self.home() && !self.top_edit {
             p.logo(rect.x + 20, 72, 8, self.field(), MINT);
             p.text(
                 bx(rect.x + 39, rect.y, rect.w - 70, rect.h),
-                "Sable  /  New tab",
+                if self.private {
+                    "Incognito  /  New tab"
+                } else {
+                    "Sable  /  New tab"
+                },
                 14,
                 false,
                 SOFT,
@@ -427,20 +339,22 @@ impl App {
         }
         if !self.home() {
             self.icon_button(p, bx(w - 127, TOP + 6, 36, 36), "full", Action::Full, false);
-            let saved = self
-                .library
-                .lock()
-                .unwrap()
-                .data
-                .contains("bookmark", &self.current().url);
-            self.icon_button(
-                p,
-                bx(w - 87, TOP + 6, 36, 36),
-                if saved { "saved" } else { "save" },
-                Action::Bookmark,
-                saved,
-            );
-        } else {
+            if !self.private {
+                let saved = self
+                    .library
+                    .lock()
+                    .unwrap()
+                    .data
+                    .contains("bookmark", &self.current().url);
+                self.icon_button(
+                    p,
+                    bx(w - 87, TOP + 6, 36, 36),
+                    if saved { "saved" } else { "save" },
+                    Action::Bookmark,
+                    saved,
+                );
+            }
+        } else if !self.private {
             self.icon_button(
                 p,
                 bx(w - 87, TOP + 6, 36, 36),
@@ -449,16 +363,18 @@ impl App {
                 false,
             );
         }
-        self.icon_button(
-            p,
-            bx(w - 48, TOP + 6, 36, 36),
-            "library",
-            Action::Show(Panel::Library(false)),
-            false,
-        );
+        if !self.private {
+            self.icon_button(
+                p,
+                bx(w - 48, TOP + 6, 36, 36),
+                "library",
+                Action::Show(Panel::Library(false)),
+                false,
+            );
+        }
     }
     fn home_ui(&mut self, p: &mut Canvas) {
-        let x = self.w / 2;
+        let x = (self.w + self.rail_width()) / 2;
         let y = self.home_y();
         let fg = self.fg();
         if self.h > 574 {
@@ -468,7 +384,9 @@ impl App {
         }
         p.text(
             bx(x - 200, y - 37, 400, 65),
-            if self.player.is_some() {
+            if self.private {
+                "Incognito"
+            } else if self.player.is_some() {
                 "Sable Play"
             } else {
                 "Sable"
@@ -478,11 +396,21 @@ impl App {
             fg,
             true,
         );
-        let a = self.address_rect();
-        let focus = unsafe { GetFocus() } == self.edit;
-        let hot = self.target(a, Action::Focus);
+        let a = self.search_rect();
+        let focus = unsafe { GetFocus() } == self.edit && !self.top_edit;
+        let hot = self.target(a, Action::PlaceEdit(false));
         p.field(a, 18, self.field(), focus || hot);
         p.icon("search", a.x + 25, a.cy(), MINT);
+        if self.top_edit || self.panel.floating() {
+            p.text(
+                bx(a.x + 51, a.y, a.w - 105, a.h),
+                "Search the web or type an address",
+                17,
+                false,
+                SOFT,
+                false,
+            );
+        }
         let go = bx(a.x + a.w - 47, a.y + 9, 38, 38);
         let hot = self.target(go, Action::Submit);
         p.glass(go, 12, if hot { MINT } else { 0x223e32 });
@@ -490,7 +418,11 @@ impl App {
         if self.player.is_some() {
             p.text(
                 bx(x - 330, y + 111, 660, 40),
-                "A separate Chromium profile for one game. Your regular tabs stay in Sable.",
+                if self.isolated {
+                    "A separate Chromium profile for one game. Your regular tabs stay in Sable."
+                } else {
+                    "Play uses this tab and your Sable sign-in. Choose Browser to return."
+                },
                 15,
                 false,
                 SOFT,
@@ -500,90 +432,61 @@ impl App {
                 p,
                 bx(x - 103, y + 169, 206, 43),
                 "Performance profiles",
-                Action::Play,
+                Action::Show(Panel::Profiles),
                 2,
             );
             return;
         }
-        let sites = [
-            ("YouTube", "https://www.youtube.com/", 0xf29a91),
-            ("Wikipedia", "https://en.wikipedia.org/", 0xd2d5dd),
-            ("GitHub", "https://github.com/", 0xcbade3),
-            ("ChatGPT", "https://chatgpt.com/", MINT),
-        ];
-        for (n, (title, url, accent)) in sites.iter().enumerate() {
-            let r = bx(x - 246 + 125 * n as i32, y + 122, 116, 44);
-            let hover = self.target(r, Action::Go(url.to_string()));
-            let c = if hover {
-                HOT
-            } else if self.prefs.oled {
-                0x0d141a
-            } else {
-                0x1f2b38
-            };
-            p.glass(r, 14, c);
-            let px = r.x + 21;
-            let py = r.cy();
-            let tile = bx(px - 15, py - 15, 30, 30);
-            let base = match n {
-                0 => 0x2b191b,
-                1 => 0x1c2125,
-                2 => 0x241c2c,
-                _ => 0x13251f,
-            };
-            p.glass(tile, 10, base);
-            if n == 0 {
-                p.rounded(bx(px - 9, py - 6, 18, 12), 4, *accent);
-                for j in -3i32..=3 {
-                    p.fill(bx(px - 2, py + j, 7 - j.abs() * 2, 1), base);
-                }
-            } else if n == 3 {
-                for i in 0..6 {
-                    let t = i as f32 * std::f32::consts::PI / 3.;
-                    p.arc(
-                        px + (5. * t.cos()).round() as i32,
-                        py + (5. * t.sin()).round() as i32,
-                        4,
-                        0.,
-                        360.,
-                        MINT,
-                        1.,
-                    );
-                }
-            } else {
-                p.text(
-                    tile,
-                    if n == 1 { "W" } else { "GH" },
-                    if n == 1 { 17 } else { 12 },
-                    true,
-                    *accent,
-                    true,
-                );
-            }
+        if self.private {
             p.text(
-                bx(r.x + 45, r.y, 71, r.h),
-                title,
+                bx(x - 320, y + 113, 640, 33),
+                "Your private tabs share a temporary Chromium session.",
+                16,
+                true,
+                0xe2d7ff,
+                true,
+            );
+            p.text(
+                bx(x - 320, y + 147, 640, 27),
+                "End this window to discard its tabs and site data. Downloads stay on your device.",
                 14,
                 false,
-                if hover { fg } else { 0xb1bdb8 },
-                false,
+                0xb5c2c2,
+                true,
             );
+            p.text(
+                bx(x - 320, y + 176, 640, 27),
+                "Websites and your network can still see your activity.",
+                14,
+                false,
+                0xb5c2c2,
+                true,
+            );
+            return;
         }
+        let footer_y = self.home_sites(p, a, y);
         let buttons = [
             ("library", "Bookmarks", Action::Show(Panel::Library(false))),
             ("send", "Shared tabs", Action::Show(Panel::Library(true))),
+            ("import", "Import data", Action::Import),
         ];
         for (n, (icon, title, action)) in buttons.into_iter().enumerate() {
-            let r = bx(x - 138 + n as i32 * 144, y + 194, 132, 36);
+            let r = bx(x - 210 + n as i32 * 144, footer_y, 132, 36);
             let hover = self.target(r, action);
             if hover {
                 p.glass(r, 10, self.field());
             }
-            let ink = if hover { fg } else { SOFT };
+            let ink = if hover {
+                fg
+            } else if icon == "import" {
+                MINT
+            } else {
+                SOFT
+            };
             p.icon(icon, r.x + 17, r.cy(), ink);
             p.text(bx(r.x + 34, r.y, 95, r.h), title, 14, false, ink, false);
         }
-        if y + 280 < self.h {
+        if footer_y + 84 < self.h {
             let live = self.tabs.iter().filter(|t| t.live()).count();
             let line = if live == 0 && self.chromium_pids.is_empty() {
                 "Engines idle".to_owned()
@@ -591,12 +494,19 @@ impl App {
                 format!("{live} live tab{}", if live == 1 { "" } else { "s" })
             };
             p.circle(
-                26.,
+                (self.rail_width() + 26) as f32,
                 (self.h - 25) as f32,
                 3.,
                 if live == 0 { 0x638872 } else { PEACH },
             );
-            p.text(bx(39, self.h - 44, 180, 38), &line, 12, false, SUB, false);
+            p.text(
+                bx(self.rail_width() + 39, self.h - 44, 180, 38),
+                &line,
+                12,
+                false,
+                SUB,
+                false,
+            );
             let key = bx(self.w - 176, self.h - 44, 161, 34);
             let hover = self.target(key, Action::ToggleSaver);
             p.text(
@@ -614,20 +524,28 @@ impl App {
         }
     }
     fn wait_ui(&mut self, p: &mut Canvas) {
-        let x = self.w / 2;
+        let left = self.rail_width();
+        let x = (self.w + left) / 2;
         let y = (self.h + HEADER) / 2;
         let engine = self.current().engine.unwrap_or(Engine::Chromium).label();
         p.logo(x, y - 76, 26, self.bg(), MINT);
         if let Some(e) = self.current().error.clone() {
             p.text(
-                bx(30, y - 35, self.w - 60, 36),
+                bx(left + 30, y - 35, self.w - left - 60, 36),
                 &format!("{engine} couldn't open this page"),
                 22,
                 true,
                 self.fg(),
                 true,
             );
-            p.text(bx(30, y + 6, self.w - 60, 34), &e, 14, false, SOFT, true);
+            p.text(
+                bx(left + 30, y + 6, self.w - left - 60, 34),
+                &e,
+                14,
+                false,
+                SOFT,
+                true,
+            );
             self.btn(p, bx(x - 135, y + 67, 120, 40), "Retry", Action::Reload, 1);
             self.btn(
                 p,
@@ -638,7 +556,7 @@ impl App {
             );
         } else {
             p.text(
-                bx(24, y - 16, self.w - 48, 40),
+                bx(left + 24, y - 16, self.w - left - 48, 40),
                 &format!("Opening {engine}…"),
                 18,
                 true,
@@ -854,6 +772,133 @@ impl App {
         }
         self.pager(p, n);
     }
+    fn import_ui(&mut self, p: &mut Canvas) {
+        let (x, y, w) = self.heading(p, "Import browser data");
+        self.btn(
+            p,
+            bx(x + w - 165, y + 5, 165, 38),
+            "View imported",
+            Action::Archive(0),
+            2,
+        );
+        let choices = [
+            (
+                "search",
+                "From this PC",
+                "Preview bookmarks, history and top sites from a local profile.",
+                "Find browsers",
+                Action::FindSources,
+            ),
+            (
+                "import",
+                "From a file",
+                "Choose bookmark HTML, a Bookmarks file or transfer JSON.",
+                "Choose file…",
+                Action::ChooseFile,
+            ),
+            (
+                "send",
+                "Include open tabs and reading list",
+                "Load Sable Transfer in your old browser. Save a file, then import it here.",
+                "Open folder",
+                Action::TransferFolder,
+            ),
+        ];
+        let step = ((self.h - y - 140) / 3).clamp(70, 94);
+        for (i, (icon, title, desc, button, action)) in choices.into_iter().enumerate() {
+            let a = bx(x, y + 60 + i as i32 * step, w, step - 7);
+            let hot = self.target(a, action);
+            p.glass(a, 14, if hot { HOT } else { CARD });
+            p.icon(icon, x + 25, a.cy(), MINT);
+            p.text(
+                bx(x + 48, a.cy() - 26, w - 220, 26),
+                title,
+                16,
+                true,
+                self.fg(),
+                false,
+            );
+            p.text(
+                bx(x + 48, a.cy() + 1, w - 220, 23),
+                desc,
+                13,
+                false,
+                0xa8b8b5,
+                false,
+            );
+            let b = bx(x + w - 155, a.cy() - 19, 142, 38);
+            p.glass(b, 10, if i == 0 { MINT } else { TINT });
+            p.text(b, button, 14, true, if i == 0 { DEEP } else { MINT }, true);
+        }
+        let end = y + 68 + step * 3;
+        self.btn(p, bx(x, end, 165, 38), "Setup guide", Action::Guide, 0);
+        p.text(
+            bx(x + 182, end, w - 182, 38),
+            "Review and choose categories before any data is saved.",
+            14,
+            false,
+            SOFT,
+            false,
+        );
+        if self.h > end + 87 {
+            p.text(
+                bx(x, end + 54, w, 24),
+                "Passwords, cookies, payment details and private tabs stay out of the transfer.",
+                13,
+                false,
+                SOFT,
+                false,
+            );
+        }
+    }
+    fn sources_ui(&mut self, p: &mut Canvas) {
+        let (x, y, w) = self.heading(p, "Choose a profile");
+        self.btn(
+            p,
+            bx(x + w - 132, y + 4, 132, 38),
+            "Other ways",
+            Action::ExitPanel,
+            2,
+        );
+        let n = self.sources.len();
+        if n == 0 {
+            self.empty(
+                p,
+                y + 55,
+                "No supported profiles found",
+                "Choose Other ways to import an exported file instead.",
+            );
+            return;
+        }
+        p.text(bx(x,y+48,w,35),"Choose one to read the listed data for a preview. Only the selected categories will be imported.",14,false,SOFT,false);
+        let rows = self.rows();
+        self.scroll = self.scroll.min(n.saturating_sub(rows));
+        for i in self.scroll..(self.scroll + rows).min(n) {
+            let r = bx(x, y + 92 + (i - self.scroll) as i32 * 60, w, 54);
+            let hot = self.target(r, Action::UseSource(i));
+            let s = &self.sources[i];
+            p.glass(r, 12, if hot { HOT } else { CARD });
+            p.icon("globe", r.x + 24, r.cy(), MINT);
+            p.text(
+                bx(x + 47, r.y, w / 2 - 64, r.h),
+                &format!("{}   ·   {}", s.browser, s.profile),
+                15,
+                true,
+                self.fg(),
+                false,
+            );
+            p.text(
+                bx(x + w / 2 - 14, r.y, w / 2 - 26, r.h),
+                &s.details,
+                13,
+                false,
+                0xa7b5b5,
+                false,
+            );
+            p.icon("next", x + w - 22, r.cy(), SOFT);
+        }
+        self.pager(p, n);
+    }
     fn archive_ui(&mut self, p: &mut Canvas) {
         let (x, y, w) = self.heading(p, "Imported data");
         if !self.archive.items.is_empty() {
@@ -868,8 +913,8 @@ impl App {
         self.btn(
             p,
             bx(x + w - 162, y + 5, 162, 38),
-            "Choose file…",
-            Action::ChooseFile,
+            "Import data…",
+            Action::Import,
             1,
         );
         let bar = self.archive_field();
@@ -917,13 +962,20 @@ impl App {
             );
             p.text(
                 bx(x, top + 43, w, 25),
-                "Choose bookmarks HTML, a Chromium Bookmarks file or a Sable Transfer JSON file.",
+                "Select Import data to find local browsers or choose an export.",
                 14,
                 false,
                 SOFT,
                 true,
             );
-            p.text(bx(x,top+75,w,25),"For tabs and history, load the Sable Transfer folder in your old browser as an extension.",14,false,SOFT,true);
+            p.text(
+                bx(x, top + 75, w, 25),
+                "For live tabs and your reading list, use Sable Transfer in your old browser.",
+                14,
+                false,
+                SOFT,
+                true,
+            );
             p.text(
                 bx(x, top + 107, w, 25),
                 "Your archive stays on this PC. Only bookmarks added to Library can sync.",
@@ -1065,7 +1117,7 @@ impl App {
         );
         p.text(
             bx(x, y + 259, w, 22),
-            "Nothing opens automatically. Unsupported links and duplicates are skipped.",
+            if self.archive.unavailable {"Some files were unavailable. Close the source browser and retry or use Sable Transfer."} else {"Nothing opens automatically. Unsupported links and duplicates are skipped."},
             13,
             false,
             SOFT,
@@ -1149,7 +1201,7 @@ impl App {
                 if tabs {
                     "Use Share current tab, then select Sync."
                 } else {
-                    "Use the bookmark icon or Ctrl+D to save a page."
+                    "Use the bookmark icon to save a page."
                 },
             );
         }
@@ -1182,7 +1234,7 @@ impl App {
                 p,
                 bx(x + w - 46, top + 10, 36, 36),
                 "close",
-                Action::Remove(i),
+                Action::Show(Panel::Remove(Box::new(e.clone()))),
                 false,
             );
         }
@@ -1294,7 +1346,7 @@ impl App {
             (
                 Mode::Auto,
                 "Auto",
-                "Chromium by default. Consider Servo for public articles when memory allows.",
+                "Chromium by default. Use Servo only for sites you choose.",
             ),
             (
                 Mode::Chromium,
@@ -1319,8 +1371,7 @@ impl App {
                 },
             );
             p.arc(
-                x + 24,
-                a.cy(),
+                (x + 24, a.cy()),
                 8,
                 0.,
                 360.,
@@ -1371,10 +1422,7 @@ impl App {
             );
             p.text(bx(x, y + 295, w, 21), why, 13, false, SOFT, false);
             let rule = self.prefs.rules.get(&host(&self.current().url)).copied();
-            let reset = if self.prefs.prefer_chromium.contains(&key)
-                || self.prefs.imported_sites.contains(&key)
-                || rule.is_some()
-            {
+            let reset = if self.prefs.prefer_chromium.contains(&key) || rule.is_some() {
                 "Reset site"
             } else {
                 "Default"
@@ -1411,93 +1459,107 @@ impl App {
             .iter()
             .any(|t| t.engine == Some(Engine::Chromium) && t.loading && t.page.is_none())
     }
-    fn settings_ui(&mut self, p: &mut Canvas) {
-        let (x, y, w) = self.heading(p, "Browser");
-        let live = self.tabs.iter().filter(|t| t.live()).count();
+    fn keys_ui(&mut self, p: &mut Canvas) {
+        use crate::commands::COMMANDS;
+        let (x, y, w) = self.heading(p, "Keyboard shortcuts");
+        self.btn(
+            p,
+            bx(x + w - 158, y + 4, 158, 39),
+            "Restore defaults",
+            Action::Show(Panel::ResetKeys),
+            0,
+        );
+        let help = if self.capture_key.is_some() {
+            "Press a shortcut now. Esc cancels. Backspace or Delete clears this binding."
+        } else {
+            "Click a shortcut and press the new keys. Use Ctrl, Alt or a function key."
+        };
         p.text(
-            bx(x + w - 218, y + 8, 218, 36),
-            &format!("{} tabs    /    {live} loaded", self.tabs.len()),
+            bx(x, y + 51, w, 30),
+            help,
             14,
             false,
-            SOFT,
-            true,
+            if self.capture_key.is_some() {
+                MINT
+            } else {
+                SOFT
+            },
+            false,
         );
-        let items = [
-            ("Tab groups", "Ctrl + G", Action::Show(Panel::Groups(false))),
-            ("Bookmarks", "Ctrl + B", Action::Show(Panel::Library(false))),
-            (
-                "Shared tabs",
-                "Send a link",
-                Action::Show(Panel::Library(true)),
-            ),
-            ("Extensions", "Chromium", Action::Show(Panel::Extensions)),
-            ("Full screen", "F11", Action::Full),
-            (
-                "Choose engine",
-                "Ctrl + Shift + M",
-                Action::Show(Panel::Engines),
-            ),
-            (
-                "Memory saver",
-                if self.prefs.saver {
-                    "On  ·  45s"
+        self.scroll = self.scroll.min(COMMANDS.len().saturating_sub(self.rows()));
+        for (i, cmd) in COMMANDS
+            .iter()
+            .enumerate()
+            .skip(self.scroll)
+            .take(self.rows())
+        {
+            let r = bx(x, y + 89 + (i - self.scroll) as i32 * 60, w, 53);
+            let active = self.capture_key == Some(i);
+            let hot = self.target(r, Action::Bind(i));
+            p.glass(
+                r,
+                11,
+                if active {
+                    TINT
+                } else if hot {
+                    HOT
                 } else {
-                    "Off"
+                    CARD
                 },
-                Action::ToggleSaver,
-            ),
-            ("Unload other tabs", "Keep links", Action::Unload),
-            ("Sync phone", "Ctrl + Shift + S", Action::Sync),
-            (
-                "OLED mode",
-                if self.prefs.oled { "On" } else { "Off" },
-                Action::ToggleOled,
-            ),
-            (
-                "Import browser data",
-                "Ctrl + Shift + B",
-                Action::Archive(0),
-            ),
-            ("Imported history", "Ctrl + H", Action::Archive(4)),
-        ];
-        for (i, (s, txt, a)) in items.into_iter().enumerate() {
-            let r = bx(
-                x + (i % 2) as i32 * (w / 2 + 5),
-                y + 62 + i as i32 / 2 * 49,
-                w / 2 - 6,
-                43,
             );
-            let hit = self.target(r, a);
-            p.glass(r, 10, if hit { HOT } else { CARD });
             p.text(
-                bx(r.x + 15, r.y, r.w - 150, r.h),
-                s,
+                bx(x + 18, r.y, w - 362, r.h),
+                cmd.title,
                 15,
                 true,
                 self.fg(),
                 false,
             );
+            let name = if active {
+                "Press keys…".into()
+            } else {
+                self.prefs
+                    .binding(cmd)
+                    .map(|k| k.label())
+                    .unwrap_or_else(|| "Click to set".into())
+            };
+            let field = bx(x + w - 335, r.y + 8, 223, 37);
+            p.glass(field, 8, if active { 0x214b40 } else { self.bg() });
             p.text(
-                bx(r.x + r.w - 141, r.y, 110, r.h),
-                txt,
-                13,
-                false,
-                if hit { MINT } else { SOFT },
+                field,
+                &name,
+                14,
+                true,
+                if active || self.prefs.binding(cmd).is_some() {
+                    MINT
+                } else {
+                    SOFT
+                },
                 true,
             );
-            p.icon("next", r.x + r.w - 18, r.cy(), SUB);
+            if self.prefs.keys.contains_key(cmd.id) {
+                self.btn(
+                    p,
+                    bx(x + w - 99, r.y + 8, 88, 37),
+                    "Reset",
+                    Action::DefaultKey(i),
+                    0,
+                );
+            }
         }
-        if self.h - y > 404 {
-            p.text(bx(x,y+364,w,33),"Tabs and groups reopen automatically on this PC. Sync shares only bookmarks and shared links.",13,false,SOFT,false);
-        }
+        self.pager(p, COMMANDS.len());
     }
     fn extensions_ui(&mut self, p: &mut Canvas) {
         let (x, y, w) = self.heading(p, "Extensions");
-        if !self.tabs.iter().any(|t| t.page.is_some()) {
+        if self.extension_page().is_none() {
             self.empty(
                 p,
                 y + 48,
-                "Open a Chromium page first",
+                if self.prefs.mode == Mode::Lite {
+                    "Chromium is off"
+                } else {
+                    "Starting Chromium…"
+                },
                 "Installed extensions run only while Chromium is active.",
             );
             self.btn(
@@ -1516,7 +1578,21 @@ impl App {
             Action::ChooseExtension,
             1,
         );
-        p.text(bx(x,y+56,w,34),"Only load trusted local folders. WebView2 has no Chrome Web Store or extension toolbar popups.",14,false,SOFT,false);
+        self.btn(
+            p,
+            bx(x + w - 321, y + 5, 140, 40),
+            "Bitwarden",
+            Action::Bitwarden,
+            2,
+        );
+        p.text(
+            bx(x, y + 56, w, 34),
+            "Pin extensions from the puzzle menu. Only load unpacked extensions you trust.",
+            14,
+            false,
+            SOFT,
+            false,
+        );
         let n = self.extensions.len();
         self.scroll = self.scroll.min(n.saturating_sub(self.rows()));
         for i in self.scroll..(self.scroll + self.rows()).min(n) {
@@ -1532,18 +1608,19 @@ impl App {
                 false,
             );
             let active = ext.enabled;
+            let id = ext.id.clone();
             self.btn(
                 p,
                 bx(x + w - 249, a.y + 8, 108, 37),
                 if active { "Disable" } else { "Enable" },
-                Action::ChangeExt(i),
+                Action::ChangeExt(id.clone()),
                 if active { 2 } else { 0 },
             );
             self.btn(
                 p,
                 bx(x + w - 127, a.y + 8, 115, 37),
                 "Remove",
-                Action::Show(Panel::RemoveExt(i)),
+                Action::Show(Panel::RemoveExt(id)),
                 3,
             );
         }
@@ -1560,16 +1637,20 @@ impl App {
     fn confirm_ui(&mut self, p: &mut Canvas, panel: Panel) {
         let (title,desc,detail,button)=match panel{
             Panel::Confirm(m)=>(format!("Switch to {}?",m.label()),"Pages using a different engine will reload. Unsaved form changes may be lost.","Other tabs keep their last saved URL and reload when selected.".into(),"Switch"),
-            Panel::ConfirmSite(which)=>("Change this site’s engine?".into(),"This switches to Auto. Affected pages reload and unsaved changes may be lost.",format!("{}  ·  {}",host(&self.current().url),which.map(|e|e.label()).unwrap_or("Default")),"Apply"),
-            Panel::LaunchPlay=>("Move this page to Play?".into(),"Play uses a separate login and unloads this tab. Unsaved progress may be lost.",format!("Only the URL is transferred   ·   {}",host(&self.current().url)),"Open Play"),
+            Panel::ConfirmSite(site,which)=>("Change this site’s engine?".into(),"This switches to Auto. Affected pages reload and unsaved changes may be lost.",format!("{}  ·  {}",site,which.map(|e|e.label()).unwrap_or("Default")),"Apply"),
+            Panel::LaunchPlay if self.home()=>("Open Isolated Play?".into(),"This opens a separate window with its own login and no extensions.","It can reopen your last isolated game.".into(),"Open"),
+            Panel::LaunchPlay=>("Move to Isolated Play?".into(),"A separate login is used. Unloading this tab may lose unsaved progress.",format!("Only the URL is transferred   ·   {}",host(&self.current().url)),"Open"),
+            Panel::ReloadForPlay=>("Reload in Chromium?".into(),"This tab uses Servo. Reloading may lose unsaved progress or form data.","Other tabs and your engine preference stay the same.".into(),"Reload"),
             Panel::LeavePlay=>("Leave this game?".into(),"This closes the current page. Your game may lose unsaved progress.","Choose AFK in Profiles to keep the page loaded.".into(),"Close game"),
-            Panel::ClearArchive=>("Clear imported data?".into(),"This clears local imported links, history and their Auto engine hints.","Bookmarks in Library and saved tab groups will remain.".into(),"Clear"),
-            Panel::Discard=>("Unload other tabs?".into(),"The URLs stay in the tab strip. Unsaved form changes and Servo navigation may be lost.","Chromium tabs playing audio will stay loaded.".into(),"Unload"),
-            Panel::Remove(_)=>("Remove this link?".into(),"This removal will also be applied to your phone on the next sync.",String::new(),"Remove"),
+            Panel::ClearArchive=>("Clear imported data?".into(),"This clears imported links and history from the local archive.","Bookmarks in Library and saved tab groups will remain.".into(),"Clear"),
+            Panel::Discard=>("Unload other tabs?".into(),"The URLs stay in the tab strip. Unsaved form changes and Servo navigation may be lost.","AFK games, paused games and Chromium tabs playing audio stay loaded.".into(),"Unload"),
+            Panel::Remove(item)=>("Remove this link?".into(),"This removal will also be applied to your phone on the next sync.",item.url,"Remove"),
             Panel::DeleteSaved(i)=>("Delete saved group?".into(),"Your currently open tabs will stay open.",self.saved.get(i).map(|g|g.name.clone()).unwrap_or_default(),"Delete"),
             Panel::CloseGroup(g)=>("Close this group?".into(),"Its open tabs will be closed. Save the group first if you need it later.",g,"Close group"),
             Panel::Install(path)=>("Trust this extension?".into(),"An extension may read and change pages you visit. Only load code you trust.",path,"Load"),
-            Panel::RemoveExt(i)=>("Remove extension?".into(),"This removes it from Sable's Chromium profile.",self.extensions.get(i).map(|e|e.name.clone()).unwrap_or_default(),"Remove"),
+            Panel::ResetKeys=>("Restore default shortcuts?".to_owned(),"This removes all custom keyboard shortcuts.","Your pinned tools and other settings will stay the same.".into(),"Restore"),
+            Panel::RemoveSite(i)=>("Remove this shortcut?".into(),"This only removes the site from your home page.",self.prefs.sites.get(i).map(|s|s.title.clone()).unwrap_or_default(),"Remove"),
+            Panel::RemoveExt(id)=>("Remove extension?".into(),"This removes it from Sable's Chromium profile.",self.extensions.iter().find(|e|e.id==id).map(|e|e.name.clone()).unwrap_or_default(),"Remove"),
             _=>return
         };
         let x = self.w / 2;
@@ -1604,9 +1685,17 @@ impl App {
         let mode = self.player.as_ref().unwrap().mode;
         p.band(bx(0, 0, w + 2, 60), 0x191e2c, 0x060b10);
         p.fill(bx(0, 59, w + 2, 1), 0x2c3443);
-        p.icon("game", 27, 30, 0xcbbdff);
-        p.text(bx(49, 10, 90, 40), "Sable Play", 16, true, fg, false);
-        if self.panel != Panel::Page {
+        if self.isolated {
+            p.icon("game", 22, 30, 0xcbbdff);
+            p.text(bx(40, 10, 99, 40), "Isolated Play", 15, true, fg, false);
+        } else {
+            let back = bx(12, 11, 119, 38);
+            let hot = self.target(back, Action::Play);
+            p.glass(back, 12, if hot { HOT } else { self.field() });
+            p.icon("back", back.x + 21, 30, MINT);
+            p.text(bx(back.x + 39, 11, 77, 38), "Browser", 15, true, fg, false);
+        }
+        if !self.panel.shows_page() {
             self.icon_button(p, bx(w - 55, 10, 40, 40), "close", Action::ExitPanel, false);
             return;
         }
@@ -1614,15 +1703,15 @@ impl App {
             self.icon_button(p, bx(141, 10, 38, 40), "back", Action::Back, false);
             self.icon_button(p, bx(181, 10, 38, 40), "reload", Action::Reload, false);
             let a = bx(227, 10, w - 399, 40);
-            let hot = self.target(a, Action::Focus);
+            let hot = self.target(a, Action::PlaceEdit(true));
             p.field(
                 a,
                 14,
                 self.field(),
-                hot || (!self.home() && unsafe { GetFocus() } == self.edit),
+                hot || ((!self.home() || self.top_edit) && unsafe { GetFocus() } == self.edit),
             );
             p.icon("globe", a.x + 20, 30, SOFT);
-            if self.home() {
+            if self.home() && !self.top_edit {
                 p.text(
                     bx(a.x + 38, a.y, a.w - 48, a.h),
                     "New game",
@@ -1645,7 +1734,7 @@ impl App {
             self.icon_button(p, bx(w - 48, 10, 38, 40), "house", Action::Home, false);
         }
         let choice = bx(w - 159, 11, 103, 38);
-        let hover = self.target(choice, Action::Play);
+        let hover = self.target(choice, Action::Show(Panel::Profiles));
         p.glass(
             choice,
             13,
@@ -1690,7 +1779,7 @@ impl App {
             self.btn(
                 p,
                 bx(x + w - 175, y + 2, 175, 39),
-                "Full screen    F11",
+                "Full screen",
                 Action::Full,
                 2,
             );
@@ -1728,8 +1817,7 @@ impl App {
                 },
             );
             p.arc(
-                x + 26,
-                a.cy(),
+                (x + 26, a.cy()),
                 8,
                 0.,
                 360.,
@@ -1793,7 +1881,12 @@ impl App {
             SOFT,
             true,
         );
-        p.text(bx(x,y+408,w,26),"Ctrl + Shift + A    Toggle AFK       /       Esc    Exit full screen       /       Ctrl + T    New game",13,false,SOFT,true);
+        let hint = if self.isolated {
+            "Choose AFK to reduce background work. Press Esc to leave full screen."
+        } else {
+            "Choose Browser to return to your tabs. Adjust shortcuts in the Tools menu."
+        };
+        p.text(bx(x, y + 408, w, 26), hint, 13, false, SOFT, true);
     }
     fn rest_ui(&mut self, p: &mut Canvas) {
         let Some(play) = self.player.as_ref() else {
@@ -1849,8 +1942,16 @@ impl App {
         self.btn(
             p,
             bx(self.w / 2 - 161, y + 206, 150, 45),
-            "Profiles",
-            Action::Play,
+            if self.isolated {
+                "Profiles"
+            } else {
+                "Browse other tabs"
+            },
+            if self.isolated {
+                Action::Show(Panel::Profiles)
+            } else {
+                Action::Play
+            },
             0,
         );
         self.btn(

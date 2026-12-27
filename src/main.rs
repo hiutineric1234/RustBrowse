@@ -1,17 +1,27 @@
 #![windows_subsystem = "windows"]
+mod bitwarden;
 mod chromium;
+mod commands;
+mod edit;
+mod keys;
 mod model;
+mod music;
 mod paint;
 mod pair;
 mod player;
+mod popup;
+mod private;
 #[cfg(debug_assertions)]
 mod probe;
+#[cfg(test)]
+mod profile_check;
 mod router;
 mod screen;
 mod servo;
 mod servo_bar;
 mod session;
 mod state;
+mod tools;
 mod transfer;
 mod ui;
 
@@ -29,23 +39,25 @@ use windows::{
             Gdi::*,
             GdiPlus::{GdiplusShutdown, GdiplusStartup, GdiplusStartupInput},
         },
-        System::{Com::*, LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+        System::{
+            LibraryLoader::{GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
+            Ole::{OleInitialize, OleUninitialize},
+            Threading::CreateMutexW,
+        },
         UI::{
-            Controls::EM_SETLIMITTEXT, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*,
+            Controls::RichEdit::MSFTEDIT_CLASS, HiDpi::*, Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::*,
         },
     },
 };
 const DISPATCH: u32 = WM_APP + 73;
 const SERVO_LOCATION: u32 = WM_APP + 74;
+const PRIVATE_TAB: u32 = WM_APP + 75;
 const WM_MOUSELEAVE: u32 = 0x02a3;
 thread_local! {
     static DATA:RefCell<Option<App>>=const{RefCell::new(None)};
     static EVENTS:RefCell<VecDeque<Event>>=const{RefCell::new(VecDeque::new())};
-    static OLED:Cell<bool>=const{Cell::new(true)};
     static QUEUED:Cell<bool>=const{Cell::new(false)};
-}
-pub fn set_edit_colors(oled: bool) {
-    OLED.with(|s| s.set(oled));
 }
 fn post(hwnd: HWND, event: Event) {
     EVENTS.with(|q| q.borrow_mut().push_back(event));
@@ -65,55 +77,20 @@ fn request_dispatch(hwnd: HWND) {
     });
 }
 fn shortcut(key: u32) -> Option<Action> {
-    let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 };
-    let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
-    let alt = unsafe { GetKeyState(VK_MENU.0 as i32) < 0 };
-    match key {
-        0x7a => Some(Action::Full),
-        // Keep Escape available to games and to HTML video controls outside
-        // user-requested browser full screen.
-        0x1b if DATA.with(|apps| {
-            apps.try_borrow().is_ok_and(|v| {
-                v.as_ref()
-                    .is_some_and(|a| a.fullscreen.is_some() && !a.video)
-            })
-        }) =>
-        {
-            Some(Action::ExitPanel)
+    DATA.with(|apps| {
+        let guard = apps.try_borrow().ok()?;
+        let app = guard.as_ref()?;
+        if key == 0x1b {
+            return (app.panel.floating() || app.fullscreen.is_some() && !app.video)
+                .then_some(Action::ExitPanel);
         }
-        0x74 => Some(Action::Reload),
-        0x25 if alt => Some(Action::Back),
-        0x27 if alt => Some(Action::Forward),
-        _ if !ctrl || alt => None,
-        0x4c => Some(Action::Focus),
-        0x54 => Some(Action::New),
-        0x57 => Some(Action::CloseCurrent),
-        9 => Some(Action::Cycle(!shift)),
-        0x47 => Some(Action::Show(Panel::Groups(false))),
-        0x53 if !shift => Some(Action::SaveGroup),
-        0x44 => Some(Action::Bookmark),
-        0x52 => Some(Action::Reload),
-        0x48 => Some(Action::Archive(4)),
-        0x42 if shift => Some(Action::Archive(0)),
-        0x42 => Some(Action::Show(Panel::Library(false))),
-        0x4f if shift => Some(Action::ToggleOled),
-        0x53 if shift => Some(Action::Sync),
-        0x50 if shift => Some(Action::Play),
-        0x41 if shift => Some(Action::AfkKey),
-        0x4d if shift => Some(Action::Show(Panel::Engines)),
-        _ => None,
-    }
+        app.prefs.key_action(keys::Chord::read(key))
+    })
 }
 fn init() -> Result<(), String> {
     let argv: Vec<_> = std::env::args().skip(1).collect();
-    let play = argv.iter().any(|a| a == "--play")
-        || std::env::current_exe()
-            .ok()
-            .and_then(|p| {
-                p.file_stem()
-                    .map(|v| v.to_string_lossy().eq_ignore_ascii_case("Sable Play"))
-            })
-            .unwrap_or(false);
+    let private = argv.iter().any(|a| a == "--incognito");
+    let play = !private && argv.iter().any(|a| a == "--play");
     #[cfg(debug_assertions)]
     let resume = argv
         .first()
@@ -141,6 +118,8 @@ fn init() -> Result<(), String> {
         let base = if play { base.join("Play") } else { base };
         let class = if test {
             w!("Sable.Probe")
+        } else if private {
+            w!("Sable.Incognito")
         } else if play {
             w!("Sable.Play")
         } else {
@@ -150,7 +129,9 @@ fn init() -> Result<(), String> {
             let _instance = CreateMutexW(
                 None,
                 false,
-                if play {
+                if private {
+                    w!("Local\\Sable.Incognito.v1")
+                } else if play {
                     w!("Local\\Sable.Play.v1")
                 } else {
                     w!("Local\\Sable.Windows.v1")
@@ -163,11 +144,33 @@ fn init() -> Result<(), String> {
                         let _ = ShowWindow(w, SW_RESTORE);
                     }
                     let _ = SetForegroundWindow(w);
+                    if private {
+                        let _ = PostMessageW(Some(w), PRIVATE_TAB, WPARAM(0), LPARAM(0));
+                    }
                 }
                 let _ = CloseHandle(_instance);
                 return Ok(());
             }
         }
+        // Carry appearance and search choices into temporary profiles, never browsing data.
+        let choices = (private || play).then(|| {
+            let regular = if play {
+                base.parent().unwrap_or(&base)
+            } else {
+                &base
+            };
+            let prefs = model::Prefs::load(&regular.join("Preferences.json"));
+            (prefs.search, prefs.compact_tabs, prefs.keys)
+        });
+        let scratch = if private {
+            Some(private::Scratch::new(&base)?)
+        } else {
+            None
+        };
+        let base = scratch
+            .as_ref()
+            .map(|p| p.path().to_owned())
+            .unwrap_or(base);
         let instance = HINSTANCE(GetModuleHandleW(None).map_err(|e| e.to_string())?.0);
         let wc = WNDCLASSW {
             hInstance: instance,
@@ -188,7 +191,13 @@ fn init() -> Result<(), String> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class,
-            if play { w!("Sable Play") } else { w!("Sable") },
+            if private {
+                w!("Sable  ·  Incognito")
+            } else if play {
+                w!("Sable Play")
+            } else {
+                w!("Sable")
+            },
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             (sw - ww) / 2,
             (sh - wh - 32).max(0) / 2,
@@ -200,11 +209,13 @@ fn init() -> Result<(), String> {
             None,
         )
         .map_err(|e| e.to_string())?;
+        let _rich_edit = LoadLibraryExW(w!("msftedit.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
+            .map_err(|e| e.to_string())?;
         let edit = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
-            w!("EDIT"),
+            MSFTEDIT_CLASS,
             w!(""),
-            WS_CHILD | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             0,
             0,
             20,
@@ -215,10 +226,16 @@ fn init() -> Result<(), String> {
             None,
         )
         .map_err(|e| e.to_string())?;
-        SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(4096)), None);
-        let mut app = App::new(hwnd, edit, base, play)?;
+        edit::install(edit)?;
+        let mut app = App::new(hwnd, edit, base, play, private)?;
+        if let Some((search, compact, keys)) = choices {
+            app.prefs.keys = keys;
+            app.prefs.search = search;
+            app.prefs.compact_tabs = compact;
+        }
         #[cfg(debug_assertions)]
         if test {
+            app.source_root = app.base.join("SourceFixtures");
             app.probe = Some(probe::Probe::new(&app, resume.is_some()));
         }
         app.apply_theme();
@@ -227,7 +244,7 @@ fn init() -> Result<(), String> {
         app.schedule();
         DATA.with(|d| *d.borrow_mut() = Some(app));
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        if let Some(url) = argv.iter().find(|s| model::web(s)) {
+        if let Some(url) = argv.iter().find(|s| !private && model::web(s)) {
             if !play && DATA.with(|d| d.borrow().as_ref().is_some_and(|a| !a.home())) {
                 post(hwnd, Event::Action(Action::New));
             }
@@ -240,6 +257,32 @@ fn init() -> Result<(), String> {
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                 let key = msg.wParam.0 as u32;
+                if DATA.with(|state| {
+                    state.try_borrow().is_ok_and(|s| {
+                        s.as_ref()
+                            .is_some_and(|a| a.capture_key.is_some() && a.panel == Panel::Keys)
+                    })
+                }) {
+                    let chord = keys::Chord::read(key);
+                    if !chord.modifier() && msg.lParam.0 & (1 << 30) == 0 {
+                        post(hwnd, Event::Action(Action::Captured(chord)));
+                    }
+                    continue;
+                }
+                if msg.hwnd == edit && edit::composing() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                    continue;
+                }
+                if msg.hwnd == edit
+                    && key == 0x41
+                    && GetKeyState(VK_CONTROL.0 as i32) < 0
+                    && GetKeyState(VK_MENU.0 as i32) >= 0
+                    && GetKeyState(VK_SHIFT.0 as i32) >= 0
+                {
+                    edit::select_all(edit);
+                    continue;
+                }
                 let action = match key {
                     13 if msg.hwnd == edit => Some(Action::Submit),
                     27 => Some(Action::ExitPanel),
@@ -254,26 +297,32 @@ fn init() -> Result<(), String> {
             DispatchMessageW(&msg);
         }
         DATA.with(|d| d.borrow_mut().take());
-        EVENTS.with(|d| d.borrow_mut().clear());
+        // Releasing WebView2 callbacks may enqueue the last notifications.
+        // Never run COM destructors while holding the queue's RefCell borrow.
+        loop {
+            let remaining = EVENTS.with(|d| std::mem::take(&mut *d.borrow_mut()));
+            if remaining.is_empty() {
+                break;
+            }
+            drop(remaining);
+        }
     }
     Ok(())
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_NCCALCSIZE if screen::is_frameless(hwnd) => return LRESULT(0),
+        WM_NCHITTEST if screen::is_frameless(hwnd) => {
+            if let Some(hit) = screen::resize_hit(hwnd, lp) {
+                return hit;
+            }
+        }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_CTLCOLOREDIT => {
-            let dc = HDC(wp.0 as _);
-            let (bg, fg) = OLED.with(|s| {
-                if s.get() {
-                    (ui::FIELD, 0xd2dcd8)
-                } else {
-                    (ui::FIELD_LIGHT, 0xf6f9f7)
-                }
-            });
-            SetTextColor(dc, paint::color(fg));
-            SetBkColor(dc, paint::color(bg));
-            SetDCBrushColor(dc, paint::color(bg));
-            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
+        WM_NOTIFY if wp.0 == 301 && lp.0 != 0 => {
+            edit::rich_notify(lp);
+        }
+        WM_COMMAND if wp.0 & 0xffff == 301 => {
+            edit::notification((wp.0 >> 16) as u32);
         }
         WM_SIZE => {
             post(hwnd, Event::Layout);
@@ -318,6 +367,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             PostQuitMessage(0);
             return LRESULT(0);
         }
+        PRIVATE_TAB => {
+            if DATA.with(|d| {
+                d.try_borrow()
+                    .is_ok_and(|d| d.as_ref().is_some_and(|a| a.private))
+            }) {
+                post(hwnd, Event::Action(Action::New));
+            }
+            return LRESULT(0);
+        }
         SERVO_LOCATION => {
             post(hwnd, Event::ServoLocation);
             return LRESULT(0);
@@ -346,6 +404,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);
+            if screen::is_frameless(hwnd) {
+                let brush = CreateSolidBrush(paint::color(0x090f10));
+                FillRect(dc, &ps.rcPaint, brush);
+                let _ = DeleteObject(brush.into());
+            }
             DATA.with(|d| {
                 if let Ok(mut state) = d.try_borrow_mut() {
                     if let Some(a) = state.as_mut() {
@@ -367,7 +430,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let step = if (wp.0 >> 16) as i16 > 0 { -2 } else { 2 };
                     if matches!(
                         a.panel,
-                        Panel::Library(_) | Panel::Groups(_) | Panel::Extensions | Panel::Archive
+                        Panel::Library(_)
+                            | Panel::Groups(_)
+                            | Panel::Extensions
+                            | Panel::Keys
+                            | Panel::Sites
+                            | Panel::Addons
+                            | Panel::Settings
+                            | Panel::Archive
+                            | Panel::Sources
                     ) {
                         post(hwnd, Event::Action(Action::Scroll(step)));
                     } else if a.panel == Panel::Page && a.fullscreen.is_none() {
@@ -376,7 +447,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             y: (lp.0 >> 16) as i16 as i32,
                         };
                         let _ = ScreenToClient(hwnd, &mut point);
-                        if point.y >= 0 && point.y < (state::TOP as f32 * a.scale) as i32 {
+                        if point.x >= 0
+                            && point.x < (a.rail_width() as f32 * a.scale) as i32
+                            && point.y >= (a.header() as f32 * a.scale) as i32
+                        {
+                            post(hwnd, Event::Action(Action::ScrollRail(step)));
+                        } else if point.y >= 0 && point.y < (state::TOP as f32 * a.scale) as i32 {
                             post(hwnd, Event::Action(Action::Cycle(step > 0)));
                         }
                     }
@@ -408,6 +484,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 if hit != a.hover {
                     a.hover = hit.clone();
                     a.refresh();
+                }
+                if msg == WM_LBUTTONDOWN && a.panel.floating() && hit.is_none() {
+                    post(hwnd, Event::Action(Action::ExitPanel));
                 }
                 if msg == WM_LBUTTONDOWN {
                     a.pressed = hit.clone();
@@ -443,12 +522,12 @@ fn main() {
             },
             std::ptr::null_mut(),
         );
-        let entered = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let entered = OleInitialize(None).is_ok();
         if let Err(err) = init() {
             MessageBoxW(None, &HSTRING::from(err), w!("Sable"), MB_OK | MB_ICONERROR);
         }
         if entered {
-            CoUninitialize();
+            OleUninitialize();
         }
         GdiplusShutdown(token);
     }

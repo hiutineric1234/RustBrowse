@@ -7,6 +7,9 @@
 - [webview2-rs](https://github.com/wravery/webview2-rs/tree/edc2caf886175ccaebe86078c9cfe1ae2a187328) supplies the Rust bindings. See `webview2-rs.txt`.
 - `Cargo.lock` records the Rust dependency versions. The Windows archive includes package names, license identifiers and available upstream notices in `notices/Rust-packages.txt`. The asn1-rs-impl crate uses the license files from [asn1-rs](https://github.com/rusticata/asn1-rs).
 
+- [rusqlite](https://github.com/rusqlite/rusqlite) supplies local database access with [SQLite](https://sqlite.org/copyright.html). [Rodio](https://github.com/RustAudio/rodio) and [Symphonia](https://github.com/pdeljanov/Symphonia) decode and play local audio. Symphonia is available under [MPL 2.0](https://www.mozilla.org/MPL/2.0/). The exact source packages are listed in `Cargo.lock` and available from [crates.io](https://crates.io/).
+- The optional Bitwarden installer retrieves the unmodified [Bitwarden Edge browser build 2026.11.2](https://github.com/bitwarden/clients/releases/tag/browser-v2026.11.2) only after a user requests it. The extension is distributed separately by Bitwarden. The Sable ZIP contains no extension binaries or account data.
+
 ## Android
 
 The camera scanner uses [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3) by the ZXing authors under the Apache License, Version 2.0. See `Apache-2.0.txt`. Web pages render in the device's system WebView.

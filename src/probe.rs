@@ -9,6 +9,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+mod popups;
 // Windows reuses process IDs. Reserve a fresh folder atomically for every
 // probe, then allow only an explicit restart to use that same profile.
 pub fn test_folder(resume: Option<u64>, play: bool) -> Result<PathBuf, String> {
@@ -104,7 +105,24 @@ impl Probe {
     pub fn new(app: &App, resume: bool) -> Self {
         let folder = PathBuf::from("test-results");
         fs::create_dir_all(&folder).unwrap();
-        let log = File::create(folder.join(if app.player.is_some() {
+        let ext_test = !resume
+            && !app.private
+            && app.player.is_none()
+            && std::env::args().any(|arg| arg == "--try-addon");
+        if ext_test {
+            fs::write(folder.join("extension-ready.json"), "pending").unwrap();
+        }
+        let windows = std::env::args().any(|arg| arg == "--windows-only");
+        let features = std::env::args().any(|arg| arg == "--features-only");
+        let log = File::create(folder.join(if ext_test {
+            "extension-test.log"
+        } else if app.private {
+            "incognito.log"
+        } else if windows {
+            "windows.log"
+        } else if features {
+            "features.log"
+        } else if app.player.is_some() {
             "play.log"
         } else if resume {
             "reopen.log"
@@ -124,12 +142,25 @@ impl Probe {
         let server = format!("http://{}/", svc.local_addr().unwrap());
         std::thread::spawn(move || {
             for mut conn in svc.incoming().flatten() {
-                let mut buf = [0u8; 2048];
                 let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
-                let _ = conn.read(&mut buf);
+                let buf = popups::request(&mut conn);
+                if buf.starts_with(b"GET /long ") {
+                    let _=write!(conn,"HTTP/1.1 302 Found\r\nLocation: /destination?signature={}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n","a".repeat(5400));
+                    continue;
+                }
                 let text = r#"<!doctype html><title>Sable local page</title><style>:root{color-scheme:dark}body{margin:8%;background:#0d1717;color:#cce5dc;font:18px system-ui}h1{color:#92dfbb}a{color:#a9bee9}</style><h1>Local test page</h1><p>Running offline in Sable.</p><a href="/another">Next page</a><br><br><input placeholder="Test input">"#;
-                let text = if buf.starts_with(b"GET /motion ") {
+                let text = if buf.starts_with(b"GET /opener ")
+                    || buf.starts_with(b"GET /receiver ")
+                    || (buf.starts_with(b"POST /receipt ")
+                        && buf.ends_with(b"\r\n\r\ntest=hello+world"))
+                {
+                    include_str!("../tests/windows.html").to_string()
+                } else if buf.starts_with(b"GET /destination?signature=") {
+                    "<title>Long redirect</title>".to_string()
+                } else if buf.starts_with(b"GET /motion ") {
                     include_str!("../tests/motion.html").to_string()
+                } else if buf.starts_with(b"GET /silent ") {
+                    include_str!("../tests/media.html").to_string()
                 } else if buf.starts_with(b"GET /another ") {
                     text.replace("Sable local page", "Second local page")
                 } else if buf.starts_with(b"GET /servo-start ") {
@@ -148,7 +179,15 @@ impl Probe {
             baseline: 0,
             normal: RECT::default(),
             ticket: 0,
-            phase: if app.player.is_some() {
+            phase: if ext_test {
+                201
+            } else if app.private {
+                90
+            } else if windows {
+                220
+            } else if features {
+                70
+            } else if app.player.is_some() {
                 40
             } else if resume {
                 30
@@ -161,6 +200,103 @@ impl Probe {
             folder,
         }
     }
+    fn silent_recording(a: &App) -> PathBuf {
+        let mut bytes = b"RIFF".to_vec();
+        let len = 160000u32;
+        bytes.extend((36 + len).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend([1, 0, 1, 0]);
+        bytes.extend(8000u32.to_le_bytes());
+        bytes.extend(8000u32.to_le_bytes());
+        bytes.extend([1, 0, 8, 0]);
+        bytes.extend(b"data");
+        bytes.extend(len.to_le_bytes());
+        bytes.resize(44 + len as usize, 128);
+        let path = a.base.join("Silence.wav");
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+    fn enter_text(a: &App, text: &str) {
+        edit::select_all(a.edit);
+        unsafe {
+            for unit in text.encode_utf16() {
+                PostMessageW(Some(a.edit), WM_CHAR, WPARAM(unit as usize), LPARAM(1)).unwrap();
+            }
+            // The real message pump decides whether to submit this single Enter.
+            PostMessageW(
+                Some(a.edit),
+                WM_KEYDOWN,
+                WPARAM(VK_RETURN.0 as usize),
+                LPARAM(1),
+            )
+            .unwrap();
+        }
+    }
+    fn edit_ranges(a: &App) -> bool {
+        use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
+        // Use UTF-16 offsets, including a surrogate pair, and a moving selection.
+        for (initial, lo, hi, inserted, expected) in [
+            (
+                "www.demo.test/path",
+                4,
+                8,
+                "two.three",
+                "www.two.three.test/path",
+            ),
+            ("https://abcde/path", 11, 11, "..", "https://abc..de/path"),
+            ("a🌙d", 3, 3, "中文", "a🌙中文d"),
+            ("ab測試ef", 2, 4, "茶", "ab茶ef"),
+        ] {
+            edit::set(a.edit, initial, "");
+            unsafe {
+                SendMessageW(a.edit, EM_SETSEL, Some(WPARAM(lo)), Some(LPARAM(hi)));
+                for unit in inserted.encode_utf16() {
+                    SendMessageW(
+                        a.edit,
+                        WM_CHAR,
+                        Some(WPARAM(unit as usize)),
+                        Some(LPARAM(1)),
+                    );
+                }
+                let caret = lo + inserted.encode_utf16().count();
+                let range = SendMessageW(a.edit, EM_GETSEL, None, None).0 as u32;
+                if edit::submitted_text(a.edit).as_deref() != Some(expected)
+                    || range != (caret as u32 * 65537)
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+    fn type_url(&mut self, a: &App, step: usize) -> bool {
+        let url = "google.com";
+        let sent = step.min(url.len());
+        let mut buf = [0u16; 256];
+        let n = unsafe { GetWindowTextW(a.edit, &mut buf) } as usize;
+        let range =
+            unsafe { SendMessageW(a.edit, windows::Win32::UI::Controls::EM_GETSEL, None, None) }.0
+                as u32;
+        if sent > 0
+            && (String::from_utf16_lossy(&buf[..n]) != url[..sent] || range != sent as u32 * 65537)
+        {
+            self.snap(a, "input-error");
+            self.end(
+                a,
+                &format!("FAIL typing after {sent} length {n} selection {range}"),
+            );
+            return false;
+        }
+        if sent == url.len() {
+            return true;
+        }
+        let key = usize::from(url.as_bytes()[sent]);
+        unsafe {
+            let _ = PostMessageW(Some(a.edit), WM_CHAR, WPARAM(key), LPARAM(1));
+        }
+        false
+    }
     fn advance(&mut self, n: u32, s: &str) {
         let _ = writeln!(self.log, "{} -> {n} {s}", self.phase);
         let _ = self.log.flush();
@@ -169,7 +305,13 @@ impl Probe {
     }
     fn snap(&mut self, a: &App, name: &str) {
         unsafe {
-            capture(a.hwnd, &self.folder.join(format!("{name}.bmp")));
+            let hwnd = a
+                .popup
+                .as_ref()
+                .filter(|_| a.panel.floating())
+                .map(|v| v.hwnd)
+                .unwrap_or(a.hwnd);
+            capture(hwnd, &self.folder.join(format!("{name}.bmp")));
         }
     }
     fn end(&mut self, a: &App, s: &str) {
@@ -214,7 +356,15 @@ impl Probe {
         if self.phase == 999 {
             return;
         }
-        if waited > if self.phase == 32 { 60_000 } else { 18_000 } {
+        if waited
+            > if self.phase == 204 {
+                165_000
+            } else if self.phase == 32 {
+                60_000
+            } else {
+                18_000
+            }
+        {
             self.snap(a, "failure");
             self.end(
                 a,
@@ -243,7 +393,14 @@ impl Probe {
                 a.toast
             );
         }
-        let event = |c| post(a.hwnd, Event::Action(c));
+        let bitwarden_key = || {
+            commands::COMMANDS
+                .iter()
+                .position(|c| c.tool == tools::Tool::Bitwarden)
+                .unwrap()
+        };
+        let hwnd = a.hwnd;
+        let event = |c| post(hwnd, Event::Action(c));
         use player::Profile;
         let profile = |visible, low, muted, paused| {
             a.current()
@@ -258,6 +415,526 @@ impl Probe {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
         match self.phase {
+            220..=229 => self.popup_probe(a),
+            201 => {
+                event(Action::Go(self.server.clone()));
+                self.advance(202, "Starting Chromium");
+            }
+            202 if a.current().page.is_some() && !a.current().loading => {
+                event(Action::Bitwarden);
+                self.advance(203, "Opening setup");
+            }
+            203 if a.panel == Panel::Bitwarden => {
+                self.snap(a, "bitwarden-setup");
+                event(Action::Apply);
+                self.advance(204, "Installing official release");
+            }
+            204 if a.panel == Panel::Vault && a.vault.is_some() && waited > 1600 => {
+                self.advance(205, "Isolated extension panel opened");
+            }
+            204 if a.panel != Panel::DownloadBitwarden
+                && a.panel != Panel::Vault
+                && waited > 1500 =>
+            {
+                self.end(a, &format!("FAIL installing {:?} {:?}", a.panel, a.toast));
+            }
+            205..=206 if a.vault.is_none() => {
+                self.end(
+                    a,
+                    &format!(
+                        "FAIL lost panel {:?} {:?} tabs {} host {}",
+                        a.panel,
+                        a.toast,
+                        a.tabs.len(),
+                        crate::model::host(&a.current().url)
+                    ),
+                );
+            }
+            205 if waited > 4200 => {
+                if !a.popup.as_ref().is_some_and(|p| p.in_front(a.hwnd))
+                    || !profile(true, false, false, false)
+                {
+                    self.end(a, "FAIL Bitwarden popup covered or hid web page");
+                    return;
+                }
+                a.vault.as_ref().unwrap().check_test_login();
+                self.advance(206, "Check empty login screen in new test profile");
+            }
+            206 if waited > 2250 => {
+                a.vault.as_ref().unwrap().check_test_login();
+                self.advance(210, "Skip optional default-manager prompt");
+            }
+            210 if waited > 2250 && a.vault.is_some() => {
+                a.vault.as_ref().unwrap().check_test_ready();
+                self.advance(207, "Check fields");
+            }
+            207 if waited > 700 => {
+                if fs::read_to_string(self.folder.join("extension-ready.json")).unwrap_or_default()
+                    != "true"
+                {
+                    self.end(a, "FAIL login form did not load");
+                    return;
+                }
+                event(Action::ExitPanel);
+                self.advance(208, "Login form available");
+            }
+            208 if a.vault.is_none()
+                && a.panel == Panel::Page
+                && a.current().url == self.server =>
+            {
+                event(Action::Bitwarden);
+                self.advance(209, "Underlying tab preserved");
+            }
+            209 if a.vault.is_some() && a.panel == Panel::Vault => {
+                event(Action::ExitPanel);
+                event(Action::CloseCurrent);
+                self.advance(211, "Reopened without a duplicate tab");
+            }
+            211 if a.home() && a.chromium_pids.is_empty() => {
+                event(Action::Bitwarden);
+                self.advance(212, "Opening directly from an empty home page");
+            }
+            212 if a.vault.is_some()
+                && a.panel == Panel::Vault
+                && a.tabs.len() == 1
+                && a.home() =>
+            {
+                event(Action::ExitPanel);
+                self.end(a, "PASS");
+            }
+            90 => {
+                self.snap(a, "incognito");
+                if !a.home() || !a.private || !a.saved.is_empty() || a.prefs.mode != Mode::Chromium
+                {
+                    self.end(a, "FAIL private initial state");
+                    return;
+                }
+                event(Action::Go(self.server.clone()));
+                self.advance(91, "Starting private WebView2");
+            }
+            91 if a.current().page.is_some()
+                && !a.current().loading
+                && a.current().title == "Sable local page" =>
+            {
+                event(Action::Bookmark);
+                event(Action::SaveGroup);
+                event(Action::Sync);
+                event(Action::Import);
+                event(Action::Mode(Mode::Lite));
+                event(Action::ToggleOled);
+                event(Action::New);
+                self.advance(92, "Runtime confirmed InPrivate before local navigation");
+            }
+            92 if a.tabs.len() == 2 && a.home() => {
+                if !a.saved.is_empty()
+                    || a.pairing.is_some()
+                    || !a.library.lock().unwrap().data.items.is_empty()
+                    || a.prefs.mode != Mode::Chromium
+                    || !a.chromium_pids.iter().any(|pid| *pid > 0)
+                    || [
+                        "Library.json",
+                        "Session.json",
+                        "Preferences.json",
+                        "Imported.json",
+                        "Play.json",
+                    ]
+                    .iter()
+                    .any(|file| a.base.join(file).exists())
+                {
+                    self.end(a, "FAIL private persistence");
+                    return;
+                }
+                event(Action::CloseCurrent);
+                self.advance(93, "No library, saved tabs, preferences, transfer or sync");
+            }
+            93 if a.tabs.len() == 1 && a.current().live() => {
+                self.advance(220, "Checking InPrivate popup ownership");
+            }
+            70 => {
+                let dir = a.source_root.join("Google/Chrome/User Data/Default");
+                fs::create_dir_all(&dir).unwrap();
+                fs::write(dir.join("AccountBookmarks"),r#"{"roots":{"bar":{"name":"Studio","children":[{"url":"https://example.net/quiet","name":"Quiet notes"}]}}}"#).unwrap();
+                for b in [
+                    "Microsoft/Edge/User Data/Default",
+                    "BraveSoftware/Brave-Browser/User Data/Profile 1",
+                ] {
+                    let other = a.source_root.join(b);
+                    fs::create_dir_all(&other).unwrap();
+                    fs::copy(dir.join("AccountBookmarks"), other.join("Bookmarks")).unwrap();
+                }
+                event(Action::Import);
+                self.advance(71, "Transfer setup");
+            }
+            71 if a.panel == Panel::Import => {
+                self.snap(a, "transfer-guide");
+                event(Action::FindSources);
+                self.advance(72, "Manual profile discovery using fixtures");
+            }
+            72 if a.panel == Panel::Sources && a.sources.len() == 3 => {
+                self.snap(a, "sources");
+                event(Action::UseSource(0));
+                self.advance(73, "Read account bookmarks");
+            }
+            73 if a.panel == Panel::Preview => {
+                if a.archive.preview.as_ref().unwrap().counts != [1, 0, 0, 0, 0, 0]
+                    || a.base.join("Imported.json").exists()
+                {
+                    self.end(a, "FAIL import preview");
+                    return;
+                }
+                event(Action::ExitPanel);
+                self.advance(74, "Canceled before writing");
+            }
+            74 if a.panel == Panel::Sources => {
+                event(Action::UseSource(0));
+                self.advance(75, "Reopen preview");
+            }
+            75 if a.panel == Panel::Preview => {
+                event(Action::ImportSync);
+                event(Action::Apply);
+                self.advance(76, "Opt out of Library and import");
+            }
+            76 if a.panel == Panel::Archive && a.archive.items.len() == 1 => {
+                if !a.library.lock().unwrap().data.items.is_empty() {
+                    self.end(a, "FAIL library opt-out");
+                    return;
+                }
+                event(Action::ExitPanel);
+                event(Action::Show(Panel::Settings));
+                self.advance(77, "Tools");
+            }
+            77 if a.panel == Panel::Settings => {
+                if !a.prefs.pinned.contains(&tools::Tool::Bitwarden)
+                    || a.prefs.pinned.contains(&tools::Tool::Sync)
+                {
+                    self.end(a, "FAIL default pins");
+                    return;
+                }
+                self.snap(a, "tools");
+                event(Action::Pin(tools::Tool::Sync));
+                event(Action::Pin(tools::Tool::Volume));
+                event(Action::Scroll(30));
+                self.advance(155, "Pin sync and unpin volume");
+            }
+            155 if a.scroll > 0 => {
+                let pins = model::Prefs::load(&a.base.join("Preferences.json")).pinned;
+                if !pins.contains(&tools::Tool::Sync) || pins.contains(&tools::Tool::Volume) {
+                    self.end(a, "FAIL pin persistence");
+                    return;
+                }
+                self.snap(a, "tools-more");
+                event(Action::Show(Panel::Addons));
+                self.advance(156, "Open extensions folder");
+            }
+            156 if a.panel == Panel::Addons && a.extension_page().is_some() => {
+                self.snap(a, "extensions-folder");
+                event(Action::Pin(tools::Tool::Bitwarden));
+                event(Action::Pin(tools::Tool::Bitwarden));
+                event(Action::Go(self.server.clone()));
+                self.advance(78, "Open two local tabs");
+            }
+            78 if a.current().live() && !a.current().loading => {
+                event(Action::New);
+                event(Action::Go(format!("{}silent", self.server)));
+                self.advance(79, "Media fixture");
+            }
+            79 if a.tabs.len() == 2 && a.current().title == "Local silent recording" => {
+                self.ticket = a.current().ticket;
+                event(Action::Play);
+                self.advance(80, "Enter Play with the same Chromium controller");
+            }
+            80 if a.player.is_some()
+                && !a.isolated
+                && a.current().ticket == self.ticket
+                && profile(true, false, false, false) =>
+            {
+                event(Action::Show(Panel::Profiles));
+                self.advance(81, "Inline profiles");
+            }
+            81 if a.panel == Panel::Profiles => {
+                self.snap(a, "inline-play");
+                event(Action::SetProfile(Profile::Afk));
+                self.advance(82, "Inline AFK");
+            }
+            82 if a.resting() && profile(false, true, true, false) => {
+                self.snap(a, "inline-afk");
+                event(Action::Play);
+                self.advance(83, "Return to Browser");
+            }
+            83 if a.player.is_none() && a.sel == 0 && profile(true, false, false, false) => {
+                a.tabs[1].hidden = Some(Instant::now() - Duration::from_secs(62));
+                self.advance(84, "Age AFK game past the ordinary saver delay");
+            }
+            84 if waited > 1200 => {
+                if a.tabs[1].parked != Some(Profile::Afk)
+                    || !a.tabs[1]
+                        .page
+                        .as_ref()
+                        .unwrap()
+                        .check_profile(false, true, true, false)
+                {
+                    self.end(a, "FAIL parked game suspended");
+                    return;
+                }
+                event(Action::Select(1));
+                event(Action::SetProfile(Profile::Focus));
+                event(Action::Play);
+                self.advance(85, "Resume and return without navigating");
+            }
+            85 if a.player.is_none()
+                && a.sel == 1
+                && a.current().ticket == self.ticket
+                && profile(true, false, false, false) =>
+            {
+                event(Action::Show(Panel::Volume));
+                event(Action::Sound(music::Control::Boost));
+                event(Action::Sound(music::Control::Level(500)));
+                self.advance(86, "Request page volume boost for silent audio");
+            }
+            86 if waited > 1250 => {
+                if !a.popup.as_ref().is_some_and(|p| p.in_front(a.hwnd))
+                    || !profile(true, false, false, false)
+                {
+                    self.end(a, "FAIL video popup must be above a visible page");
+                    return;
+                }
+                if a.current().applied != 500 {
+                    self.end(
+                        a,
+                        &format!(
+                            "FAIL media graph callback {:?} {:?}",
+                            a.current().applied,
+                            a.toast
+                        ),
+                    );
+                    return;
+                }
+                self.snap(a, "video-volume");
+                event(Action::Sound(music::Control::Boost));
+                event(Action::Show(Panel::Music));
+                self.advance(87, "500% Web Audio graph confirmed");
+            }
+            87 if a.current().applied == 100 && a.panel == Panel::Music => {
+                let file = Self::silent_recording(a);
+                if let Err(e) = a.music.play_files(vec![file.clone(), file]) {
+                    self.end(a, &format!("FAIL {e}"));
+                    return;
+                }
+                event(Action::Sound(music::Control::Boost));
+                event(Action::Sound(music::Control::Level(500)));
+                self.advance(88, "Play two silent WAV fixtures");
+            }
+            88 if a.music.position().as_millis() > 200 && a.music.volume.level == 500 => {
+                if !a.popup.as_ref().is_some_and(|p| p.in_front(a.hwnd))
+                    || !profile(true, false, false, false)
+                {
+                    self.end(a, "FAIL music popup must keep current page live");
+                    return;
+                }
+                self.snap(a, "music");
+                event(Action::Sound(music::Control::Step(1)));
+                event(Action::Sound(music::Control::Seek(10)));
+                event(Action::Sound(music::Control::Toggle));
+                self.advance(89, "Seek, next and pause");
+            }
+            89 if !a.music.playing() && a.music.index == 1 && a.music.position().as_secs() >= 9 => {
+                event(Action::Sound(music::Control::Clear));
+                event(Action::ExitPanel);
+                event(Action::Play);
+                event(Action::CloseCurrent);
+                event(Action::Apply);
+                self.advance(94, "Close only the game");
+            }
+            94 if a.tabs.len() == 1
+                && a.player.is_none()
+                && a.music.count() == 0
+                && a.current().live() =>
+            {
+                if a.rail_width() < 180
+                    || !a
+                        .current()
+                        .page
+                        .as_ref()
+                        .is_some_and(|p| p.check_bounds(a.bounds()))
+                {
+                    self.end(a, "FAIL expanded tabs bounds");
+                    return;
+                }
+                event(Action::ToggleRail);
+                self.advance(141, "Expanded vertical tabs clear of Chromium");
+            }
+            141 if a.rail_width() == 56
+                && a.current()
+                    .page
+                    .as_ref()
+                    .is_some_and(|p| p.check_bounds(a.bounds())) =>
+            {
+                event(Action::New);
+                self.advance(142, "Compact vertical tabs and renderer bounds");
+            }
+            142 if a.home() => {
+                self.snap(a, "compact-tabs");
+                event(Action::ToggleRail);
+                event(Action::Show(Panel::Search));
+                self.advance(143, "Home with compact tabs");
+            }
+            143 if a.panel == Panel::Search && a.prefs.search == model::Search::Google => {
+                self.snap(a, "search");
+                event(Action::SetSearch(model::Search::DuckDuckGo));
+                event(Action::EditSite(None));
+                self.advance(144, "Google by default, choose DuckDuckGo");
+            }
+            144 if matches!(a.panel, Panel::SiteAddress(None))
+                && unsafe { IsWindowVisible(a.edit) }.as_bool() =>
+            {
+                edit::set(a.edit, "example.org/notes", "");
+                self.snap(a, "add-site");
+                event(Action::Submit);
+                self.advance(145, "Enter new website");
+            }
+            145 if matches!(a.panel, Panel::SiteName(..)) => {
+                edit::set(a.edit, "My notes", "");
+                event(Action::Submit);
+                self.advance(146, "Name the shortcut");
+            }
+            146 if a.panel == Panel::Page && a.prefs.sites.len() == 5 => {
+                let saved = model::Prefs::load(&a.base.join("Preferences.json"));
+                if saved.search != model::Search::DuckDuckGo
+                    || saved.sites[4].title != "My notes"
+                    || saved.sites[4].url != "https://example.org/notes"
+                    || saved.compact_tabs
+                {
+                    self.end(a, "FAIL saved search or shortcut");
+                    return;
+                }
+                event(Action::Dismiss);
+                self.advance(147, "Custom sites and search persisted");
+            }
+            147 => {
+                self.snap(a, "custom-home");
+                event(Action::Show(Panel::Sites));
+                event(Action::MoveSite(4, -1));
+                self.advance(148, "Move shortcut up");
+            }
+            148 if a.panel == Panel::Sites && a.prefs.sites[3].title == "My notes" => {
+                self.snap(a, "sites");
+                event(Action::EditSite(Some(3)));
+                self.advance(149, "Reordered sites");
+            }
+            149 if a.panel == Panel::SiteAddress(Some(3)) => {
+                event(Action::Submit);
+                self.advance(150, "Keep existing address");
+            }
+            150 if matches!(a.panel, Panel::SiteName(Some(3), _)) => {
+                edit::set(a.edit, "Notebook", "");
+                event(Action::Submit);
+                self.advance(151, "Rename shortcut");
+            }
+            151 if a.prefs.sites[3].title == "Notebook" => {
+                event(Action::Show(Panel::RemoveSite(3)));
+                event(Action::Apply);
+                event(Action::ExitPanel);
+                event(Action::SetSearch(model::Search::Google));
+                for _ in 0..a.rail_slots() + 2 {
+                    event(Action::New);
+                }
+                self.advance(152, "Remove shortcut, restore Google, overflow tabs");
+            }
+            152 if a.first > 0 && a.prefs.sites.len() == 4 => {
+                event(Action::ScrollRail(-99));
+                self.advance(153, "Scroll vertical list independently");
+            }
+            153 if a.first == 0 && a.sel > 0 => {
+                event(Action::Select(0));
+                self.advance(154, "Return to first page");
+            }
+            154 if a.sel == 0 && a.current().live() => {
+                self.normal = Self::window(a);
+                self.ticket = a.current().ticket;
+                Self::key(a, VK_F10.0);
+                self.advance(157, "F10 borderless");
+            }
+            157 if a.fullscreen.as_ref().is_some_and(|s| s.borderless) => {
+                if self.normal != Self::window(a)
+                    || a.header() != 0
+                    || a.rail_width() != 0
+                    || !a
+                        .current()
+                        .page
+                        .as_ref()
+                        .is_some_and(|p| p.check_bounds(a.bounds()))
+                    || !unsafe { screen::is_frameless(a.hwnd) }
+                {
+                    self.end(a, "FAIL frameless window geometry");
+                    return;
+                }
+                Self::key(a, VK_F11.0);
+                self.advance(
+                    158,
+                    "Frameless preserved window bounds, switching to full screen",
+                );
+            }
+            158 if Self::covers_screen(a) => {
+                Self::key(a, VK_F10.0);
+                self.advance(159, "Return from F11 to F10");
+            }
+            159 if a.fullscreen.as_ref().is_some_and(|s| s.borderless)
+                && self.normal == Self::window(a) =>
+            {
+                Self::key(a, VK_ESCAPE.0);
+                self.advance(160, "Escape restores window");
+            }
+            160 if a.fullscreen.is_none()
+                && a.current().ticket == self.ticket
+                && self.normal == Self::window(a)
+                && a.rail_width() > 0 =>
+            {
+                event(Action::Show(Panel::Keys));
+                event(Action::Bind(bitwarden_key()));
+                self.advance(161, "Select a command to bind");
+            }
+            161 if a.capture_key == Some(bitwarden_key()) => {
+                self.snap(a, "keyboard-shortcuts");
+                Self::key(a, VK_F10.0);
+                self.advance(162, "Try an existing shortcut");
+            }
+            162 if a.capture_key == Some(bitwarden_key())
+                && a.toast.is_some()
+                && a.fullscreen.is_none() =>
+            {
+                Self::key(a, VK_F8.0);
+                self.advance(163, "Assign F8 to Bitwarden");
+            }
+            163 if a.capture_key.is_none() && a.panel == Panel::Keys => {
+                if model::Prefs::load(&a.base.join("Preferences.json"))
+                    .key_action(keys::Chord::read(0x77))
+                    != Some(Action::Bitwarden)
+                {
+                    self.end(a, "FAIL saved binding");
+                    return;
+                }
+                Self::key(a, VK_F8.0);
+                self.advance(164, "Use the new binding");
+            }
+            164 if a.panel == Panel::Bitwarden => {
+                event(Action::ExitPanel);
+                event(Action::Show(Panel::Keys));
+                event(Action::Bind(bitwarden_key()));
+                self.advance(165, "Capture again");
+            }
+            165 if a.capture_key == Some(bitwarden_key()) => {
+                Self::key(a, VK_DELETE.0);
+                self.advance(166, "Clear binding");
+            }
+            166 if a.capture_key.is_none()
+                && a.prefs
+                    .binding(&commands::COMMANDS[bitwarden_key()])
+                    .is_none() =>
+            {
+                event(Action::DefaultKey(bitwarden_key()));
+                self.advance(167, "Restore binding");
+            }
+            167 if a.prefs.keys.is_empty() => self.end(a, "PASS"),
             40 => {
                 self.snap(a, "play-start");
                 self.normal = Self::window(a);
@@ -387,20 +1064,92 @@ impl Probe {
                 self.end(a, "PASS");
             }
             0 => {
+                use windows::Win32::UI::Controls::RichEdit::*;
+                let flags = unsafe { SendMessageW(a.edit, EM_GETEDITSTYLE, None, None) }.0 as u32;
+                if flags & SES_USECTF == 0 {
+                    self.end(a, "FAIL TSF not enabled");
+                    return;
+                }
                 self.snap(a, "start");
+                self.advance(100, "Home typing");
+            }
+            100..=110 => {
+                if !self.type_url(a, (self.phase - 100) as usize) {
+                    if self.phase != 999 {
+                        self.phase += 1;
+                        self.since = Instant::now();
+                    }
+                    return;
+                }
+                self.snap(a, "input-home");
+                event(Action::PlaceEdit(true));
+                self.advance(111, "Transfer home input to top bar without selecting it");
+            }
+            111 => {
+                if !self.type_url(a, 10) || !a.top_edit {
+                    self.end(a, "FAIL top edit placement");
+                    return;
+                }
+                self.snap(a, "input-new-tab-top");
                 event(Action::Show(Panel::Engines));
                 self.advance(1, "New tab");
             }
             1 => {
                 self.snap(a, "engines");
                 event(Action::ExitPanel);
-                event(Action::Go(self.server.clone()));
-                self.advance(2, "Auto launch");
+                event(Action::Focus);
+                self.advance(112, "Focus before submitting a new address");
+            }
+            112 => {
+                if !Self::edit_ranges(a) {
+                    self.end(a, "FAIL insertion or replacement in the address control");
+                    return;
+                }
+                Self::enter_text(a, &self.server);
+                self.advance(2, "Insertion, Unicode and replacement. Submit a dynamic loopback URL with one Enter");
             }
             2 if a.current().page.is_some()
                 && !a.current().loading
                 && a.current().title == "Sable local page" =>
             {
+                event(Action::Focus);
+                self.advance(120, "Address typing");
+            }
+            120..=130 => {
+                if self.phase == 127 {
+                    // A redirect can arrive while an IME or menu briefly owns focus.
+                    unsafe {
+                        let _ = SetFocus(Some(a.hwnd));
+                    }
+                    let id = a.current().ticket;
+                    a.event(Event::Location(id, format!("{}redirect", self.server)));
+                    a.event(Event::Location(id, self.server.clone()));
+                    unsafe {
+                        let _ = SetFocus(Some(a.edit));
+                    }
+                }
+                if !self.type_url(a, (self.phase - 120) as usize) {
+                    if self.phase != 999 {
+                        self.phase += 1;
+                        self.since = Instant::now();
+                    }
+                    return;
+                }
+                self.snap(a, "input-address");
+                Self::enter_text(a, &format!("{}article.one..two?q=abc.def", self.server));
+                self.advance(132, "Submit a path with punctuation from a loaded page");
+            }
+            132 if !a.current().loading
+                && a.current().url == format!("{}article.one..two?q=abc.def", self.server) =>
+            {
+                event(Action::ExitPanel);
+                if std::env::args().any(|v| v == "--input-only") {
+                    self.end(a, "PASS");
+                    return;
+                }
+                self.advance(131, "Address and caret verified");
+            }
+            131 => {
                 self.snap(a, "chromium");
                 self.normal = Self::window(a);
                 self.ticket = a.current().ticket;
@@ -463,8 +1212,13 @@ impl Probe {
             5 => {
                 let dir = a.base.join("test-extension");
                 fs::create_dir_all(&dir).unwrap();
-                fs::write(dir.join("manifest.json"),r#"{"manifest_version":3,"name":"Sable offline fixture","version":"1.0","content_scripts":[{"matches":["http://127.0.0.1/*"],"js":["page.js"],"run_at":"document_end"}]}"#).unwrap();
+                fs::write(dir.join("manifest.json"),r#"{"manifest_version":3,"name":"Sable offline fixture","version":"1.0","action":{"default_popup":"panel.html"},"content_scripts":[{"matches":["http://127.0.0.1/*"],"js":["page.js"],"run_at":"document_end"}]}"#).unwrap();
                 fs::write(dir.join("page.js"), "document.title = 'Extension active';").unwrap();
+                fs::write(
+                    dir.join("panel.html"),
+                    "<title>Sable Action</title><h1>Offline action</h1>",
+                )
+                .unwrap();
                 a.current()
                     .page
                     .as_ref()
@@ -479,6 +1233,41 @@ impl Probe {
                 .any(|e| e.name == "Sable offline fixture" && e.enabled) =>
             {
                 self.snap(a, "extensions");
+                a.event(Event::Action(Action::Show(Panel::Addons)));
+                let Some(query) = a.pending_extension_query() else {
+                    self.end(a, "FAIL profile query did not start");
+                    return;
+                };
+                self.ticket = query;
+                a.event(Event::Action(Action::Show(Panel::Extensions)));
+                self.advance(171, "Requested a newer extension list");
+            }
+            171 if a.pending_extension_query().is_none() => {
+                a.event(Event::Extensions(self.ticket, Ok(vec![])));
+                let Some(ext) = a
+                    .extensions
+                    .iter()
+                    .find(|e| e.name == "Sable offline fixture")
+                else {
+                    self.end(a, "FAIL stale extension query superseded the current list");
+                    return;
+                };
+                if !a.prefs.extension_actions.contains_key(&ext.id) {
+                    self.end(a, "FAIL action not stored");
+                    return;
+                }
+                event(Action::Show(Panel::Addons));
+                event(Action::Pin(tools::Tool::Extension(ext.id.clone())));
+                event(Action::OpenExtension(ext.id.clone()));
+                self.advance(
+                    168,
+                    "Ignored stale extension query and pinned the installed action",
+                );
+            }
+            168 if a.panel == Panel::Vault
+                && a.vault.is_some()
+                && a.extension_selected.is_some() =>
+            {
                 event(Action::ExitPanel);
                 event(Action::Reload);
                 self.advance(21, "Extension added, testing content script");
@@ -495,8 +1284,10 @@ impl Probe {
                 event(Action::ChangeExt(
                     a.extensions
                         .iter()
-                        .position(|e| e.name == "Sable offline fixture")
-                        .unwrap(),
+                        .find(|e| e.name == "Sable offline fixture")
+                        .unwrap()
+                        .id
+                        .clone(),
                 ));
                 self.advance(7, "Requested disable");
             }
@@ -521,8 +1312,10 @@ impl Probe {
                 event(Action::Show(Panel::RemoveExt(
                     a.extensions
                         .iter()
-                        .position(|e| e.name == "Sable offline fixture")
-                        .unwrap(),
+                        .find(|e| e.name == "Sable offline fixture")
+                        .unwrap()
+                        .id
+                        .clone(),
                 )));
                 event(Action::Apply);
                 self.advance(8, "Extension disabled");
@@ -648,18 +1441,12 @@ impl Probe {
                     .as_ref()
                     .is_some_and(|p| !p.suspended && p.visible) =>
             {
-                event(Action::Archive(0));
+                event(Action::Import);
                 self.advance(34, "Resumed. Opening local import.");
             }
-            34 if a.panel == Panel::Archive => {
+            34 if a.panel == Panel::Import => {
                 self.snap(a, "import");
-                a.archive
-                    .prepare(
-                        Path::new("tests/transfer-sample.json"),
-                        &a.library.lock().unwrap(),
-                    )
-                    .unwrap();
-                event(Action::Show(Panel::Preview));
+                a.begin_review(transfer::Input::File("tests/transfer-sample.json".into()));
                 self.advance(35, "Read transfer file");
             }
             35 if a.panel == Panel::Preview => {

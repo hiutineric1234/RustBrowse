@@ -7,8 +7,7 @@ if(Get-Process -Name 'Sable','Sable Play' -ErrorAction SilentlyContinue){throw '
 $previous=$env:LOCALAPPDATA
 $results=@()
 foreach($mode in 'Empty','Chromium','Lite','Play'){
-    $program=if($mode -eq 'Play'){'Sable Play.exe'}else{'Sable.exe'}
-    $exe=(Resolve-Path -LiteralPath "dist/Sable-Windows/$program").Path
+    $exe=(Resolve-Path -LiteralPath "dist/Sable-Windows/Sable.exe").Path
     $instance=Join-Path $base ("measure-"+[Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path "$instance/Sable" -Force | Out-Null
     $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -91,7 +90,7 @@ foreach($mode in 'Empty','Chromium','Lite','Play'){
     }
     try{
         $env:LOCALAPPDATA=$instance
-        & $exe | Out-Null
+        if ($mode -eq 'Play') { & $exe --play | Out-Null } else { & $exe | Out-Null }
         if($LASTEXITCODE){throw 'Package exited unexpectedly.'}
         $sample=Receive-Job $check -Wait
         $requested=@(Receive-Job $web | Sort-Object -Unique)

@@ -22,11 +22,19 @@ pub fn now() -> u64 {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("writing");
-    let mut f = fs::File::create(&tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    drop(f);
+    // Keep a staging file on the destination volume and exclusively own its
+    // name. A failed replace must leave both the old file and other writers alone.
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("No parent directory"))?;
+    let mut f = tempfile::Builder::new()
+        .prefix(".sable-")
+        .make_in(parent, |p| {
+            fs::OpenOptions::new().write(true).create_new(true).open(p)
+        })?;
+    f.as_file_mut().write_all(bytes)?;
+    f.as_file().sync_all()?;
+    let tmp = f.into_temp_path();
     unsafe {
         MoveFileExW(
             &HSTRING::from(tmp.as_os_str()),
@@ -37,11 +45,21 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
+pub fn display_control(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+// The shared library and archive use the same limit as the Android format.
+// Allow longer redirects and signed requests while the tab is live.
+pub const MAX_ADDRESS: usize = 65_536;
 pub fn web(url: &str) -> bool {
-    if url.len() > 4096
+    url.len() <= 4096 && navigable(url)
+}
+pub fn navigable(url: &str) -> bool {
+    if url.len() > MAX_ADDRESS
         || url
             .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+            .any(|c| display_control(c) || c.is_whitespace() || c == '\\')
     {
         return false;
     }
@@ -58,10 +76,65 @@ pub fn web(url: &str) -> bool {
     }
     Url::parse(url).is_ok_and(|u| u.has_host() && u.username().is_empty() && u.password().is_none())
 }
+// Keep common sign-in and reset links out of imports and pop-up snapshots. This is
+// a filter, not a guarantee that an ordinary address contains no private data.
+pub fn sensitive(address: &str) -> bool {
+    let Ok(url) = url::Url::parse(address) else {
+        return true;
+    };
+    let sensitive_key = |key: &str| {
+        matches!(
+            key.to_ascii_lowercase().as_str(),
+            "access_token"
+                | "id_token"
+                | "refresh_token"
+                | "token"
+                | "auth_token"
+                | "code"
+                | "otp"
+                | "sessionid"
+                | "session_id"
+                | "authorization"
+                | "password"
+                | "passwd"
+                | "passcode"
+                | "client_secret"
+                | "api_key"
+                | "apikey"
+                | "x-amz-signature"
+                | "x-goog-signature"
+                | "signature"
+                | "jwt"
+        )
+    };
+    if url.query_pairs().any(|(key, _)| sensitive_key(&key)) {
+        return true;
+    }
+    if let Some(fragment) = url.fragment() {
+        let params = fragment.split_once('?').map_or(fragment, |(_, q)| q);
+        if url::form_urlencoded::parse(params.as_bytes()).any(|(key, _)| sensitive_key(&key)) {
+            return true;
+        }
+    }
+    let path = url.path().to_ascii_lowercase().replace('_', "-");
+    path.split('/').any(|s| {
+        matches!(
+            s,
+            "reset-password"
+                | "password-reset"
+                | "resetpassword"
+                | "passwordreset"
+                | "magic-link"
+                | "magiclink"
+        )
+    }) || ["/auth/callback", "/oauth/callback", "/oauth2/callback"]
+        .iter()
+        .any(|part| path.contains(part))
+}
 pub fn clean_title(title: &str) -> String {
     title
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        .filter(|&c| !display_control(c))
         .take(200)
         .collect()
 }
@@ -71,9 +144,58 @@ pub fn host(address: &str) -> String {
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_default()
 }
-pub fn address(input: &str) -> Result<String, String> {
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Search {
+    #[default]
+    Google,
+    DuckDuckGo,
+    Bing,
+    Brave,
+}
+impl Search {
+    pub const ALL: [Self; 4] = [Self::Google, Self::DuckDuckGo, Self::Bing, Self::Brave];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Google => "Google",
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::Bing => "Bing",
+            Self::Brave => "Brave Search",
+        }
+    }
+    pub fn base(self) -> &'static str {
+        match self {
+            Self::Google => "https://www.google.com/search",
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+            Self::Bing => "https://www.bing.com/search",
+            Self::Brave => "https://search.brave.com/search",
+        }
+    }
+    pub fn address(self, input: &str) -> Result<String, String> {
+        resolve(input, Some(self))
+    }
+}
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct HomeSite {
+    pub title: String,
+    pub url: String,
+}
+impl HomeSite {
+    pub fn from_address(value: &str) -> Result<Self, String> {
+        let url = resolve(value, None)?;
+        let title = host(&url).trim_start_matches("www.").to_string();
+        Ok(Self { title, url })
+    }
+    pub fn named(mut self, name: &str) -> Self {
+        self.title = clean_title(name.trim()).chars().take(48).collect();
+        if self.title.is_empty() {
+            self.title = host(&self.url).trim_start_matches("www.").to_owned();
+        }
+        self
+    }
+}
+fn resolve(input: &str, search: Option<Search>) -> Result<String, String> {
     let s = input.trim();
-    if s.is_empty() || s.len() > 4096 || s.chars().any(char::is_control) {
+    if s.is_empty() || s.len() > MAX_ADDRESS || s.chars().any(display_control) {
         return Err("Enter a web address or search.".into());
     }
     let lower = s.to_ascii_lowercase();
@@ -94,14 +216,15 @@ pub fn address(input: &str) -> Result<String, String> {
     {
         return Err("Only HTTP and HTTPS links are supported.".into());
     } else {
-        Url::parse_with_params("https://duckduckgo.com/", [("q", s)])
+        let engine = search.ok_or("Enter a website, for example example.com.")?;
+        Url::parse_with_params(engine.base(), [("q", s)])
             .unwrap()
             .into()
     };
     let normalized = Url::parse(&candidate)
         .map_err(|_| "Invalid address")?
         .to_string();
-    if !web(&normalized) {
+    if !navigable(&normalized) || (search.is_none() && !web(&normalized)) {
         return Err("Use a web link without embedded credentials.".into());
     }
     Ok(normalized)
@@ -145,8 +268,15 @@ pub struct Prefs {
     pub saver: bool,
     pub rules: BTreeMap<String, Engine>,
     pub prefer_chromium: std::collections::BTreeSet<String>,
-    pub imported_sites: std::collections::BTreeSet<String>,
     pub has_extensions: bool,
+    pub bitwarden_id: Option<String>,
+    pub search: Search,
+    pub compact_tabs: bool,
+    pub sites: Vec<HomeSite>,
+    #[serde(deserialize_with = "crate::commands::read_pins")]
+    pub pinned: Vec<crate::tools::Tool>,
+    pub keys: BTreeMap<String, Option<crate::keys::Chord>>,
+    pub extension_actions: BTreeMap<String, crate::tools::ExtensionAction>,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -156,17 +286,46 @@ impl Default for Prefs {
             saver: true,
             rules: BTreeMap::new(),
             prefer_chromium: Default::default(),
-            imported_sites: Default::default(),
             has_extensions: false,
+            bitwarden_id: None,
+            search: Search::default(),
+            compact_tabs: false,
+            pinned: crate::tools::Tool::defaults(),
+            keys: Default::default(),
+            extension_actions: Default::default(),
+            sites: [
+                ("YouTube", "https://www.youtube.com/"),
+                ("Wikipedia", "https://en.wikipedia.org/"),
+                ("GitHub", "https://github.com/"),
+                ("ChatGPT", "https://chatgpt.com/"),
+            ]
+            .into_iter()
+            .map(|(title, url)| HomeSite {
+                url: url.into(),
+                title: title.into(),
+            })
+            .collect(),
         }
     }
 }
+/// Missing settings mean first run. Read or parse failures must be kept
+/// distinct so a save cannot silently replace the user's original file.
+pub fn read_options<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
+    match fs::read(path) {
+        Ok(b) => {
+            serde_json::from_slice(&b).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e),
+    }
+}
 impl Prefs {
+    pub fn read(path: &Path) -> io::Result<Self> {
+        read_options(path)
+    }
+
     pub fn load(path: &Path) -> Self {
-        fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        Self::read(path).unwrap_or_default()
     }
 }
 
@@ -184,9 +343,7 @@ impl Entry {
         matches!(self.kind.as_str(), "bookmark" | "tab")
             && web(&self.url)
             && self.title.len() <= 1024
-            && !self.title.chars().any(|c| {
-                c.is_control() || matches!(c, '\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-            })
+            && !self.title.chars().any(display_control)
             && self.stamp > 0
             && self.stamp < 253402300800000
     }
@@ -275,6 +432,14 @@ impl Library {
         }
         Ok(bytes)
     }
+    /// Only remove the exact item the confirmation dialog displayed. A newer
+    /// title or version arriving from sync must be reviewed again.
+    pub fn remove_if_current(&mut self, expected: &Entry) -> Result<(), String> {
+        if expected.deleted || !self.data.items.contains(expected) {
+            return Err("The link changed. Review the refreshed list and try again.".into());
+        }
+        self.update(&expected.kind, &expected.url, "", true)
+    }
     pub fn update(
         &mut self,
         kind: &str,
@@ -307,7 +472,69 @@ impl Library {
 mod tests {
     use super::*;
     #[test]
+    fn confirmation_follows_the_selected_link_and_never_removes_a_newer_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Library::open(dir.path().join("library")).unwrap();
+        let a = "https://a.example/";
+        let b = "https://b.example/";
+        db.update("bookmark", a, "A", false).unwrap();
+        let selected = db.data.active("bookmark").remove(0);
+        db.update("bookmark", b, "B", false).unwrap();
+        db.update("tab", a, "Shared A", false).unwrap();
+        db.remove_if_current(&selected).unwrap();
+        assert!(db.data.contains("bookmark", b));
+        assert!(db.data.contains("tab", a));
+        assert!(!db.data.contains("bookmark", a));
+        db.update("bookmark", a, "New A", false).unwrap();
+        assert!(db.remove_if_current(&selected).is_err());
+        assert!(db.data.contains("bookmark", a));
+    }
+    #[test]
+    fn a_failed_replace_leaves_the_old_file_and_other_writers_alone() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join("example.json");
+        let other = path.with_extension("writing");
+        fs::write(&other, b"unrelated").unwrap();
+        write_atomic(&path, b"old").unwrap();
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        assert!(write_atomic(&path, b"partial").is_err());
+        drop(locked);
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read(&other).unwrap(), b"unrelated");
+        assert_eq!(fs::read_dir(base.path()).unwrap().count(), 2);
+        write_atomic(&path, b"replacement").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"replacement");
+    }
+
+    #[test]
+    fn preferences_survive_unknown_pins_and_distinguish_corruption_from_first_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Preferences.json");
+        assert!(Prefs::read(&path).unwrap().oled);
+        fs::write(&path,br#"{"oled":false,"pinned":["Music","ToolFromNewerVersion","Music","Sync"],"search":"Bing"}"#).unwrap();
+        let prefs = Prefs::read(&path).unwrap();
+        assert!(!prefs.oled);
+        assert_eq!(prefs.search, Search::Bing);
+        assert_eq!(
+            prefs.pinned,
+            vec![crate::tools::Tool::Music, crate::tools::Tool::Sync]
+        );
+        fs::write(&path, b"{unfinished").unwrap();
+        assert_eq!(
+            Prefs::read(&path).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"{unfinished");
+    }
+
+    #[test]
     fn addresses() {
+        let address = |s: &str| Search::default().address(s);
         assert_eq!(address("example.com/a").unwrap(), "https://example.com/a");
         assert_eq!(
             address("localhost:5123/demo").unwrap(),
@@ -324,7 +551,51 @@ mod tests {
         }
         assert!(address("輕量 瀏覽器")
             .unwrap()
-            .starts_with("https://duckduckgo.com/?q="));
+            .starts_with("https://www.google.com/search?q="));
+    }
+    #[test]
+    fn signed_redirects_can_navigate_without_expanding_the_library_format() {
+        let signed = format!("https://example.org/next?signature={}", "a".repeat(5120));
+        assert!(navigable(&signed));
+        assert_eq!(Search::default().address(&signed).unwrap(), signed);
+        assert!(sensitive(&signed));
+        assert!(!web(&signed));
+        assert!(!navigable(&format!(
+            "https://example.org/{}",
+            "a".repeat(MAX_ADDRESS)
+        )));
+    }
+    #[test]
+    fn chosen_search_and_custom_sites_roundtrip() {
+        let mut prefs: Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.search, Search::Google);
+        assert_eq!(prefs.sites.len(), 4);
+        for search in Search::ALL {
+            let query = "香港 & 50% +? #news";
+            let value = search.address(query).unwrap();
+            let u = Url::parse(&value).unwrap();
+            assert_eq!(u.query_pairs().next().unwrap().1, query);
+            assert!(value.starts_with(search.base()));
+            assert_eq!(search.address("google.com").unwrap(), "https://google.com/");
+        }
+        for invalid in [
+            "not a site",
+            "javascript:alert(1)",
+            "file:///C:/",
+            "https://x@y.invalid/",
+        ] {
+            assert!(HomeSite::from_address(invalid).is_err());
+        }
+        prefs.search = Search::Bing;
+        prefs.sites.push(
+            HomeSite::from_address("www.example.org/path")
+                .unwrap()
+                .named("  HK  "),
+        );
+        let after: Prefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(after.sites.last().unwrap().title, "HK");
+        assert_eq!(after.search, Search::Bing);
+        assert_eq!(after.sites.len(), 5);
     }
     fn record(stamp: u64, deleted: bool) -> Data {
         Data {
@@ -351,6 +622,8 @@ mod tests {
     }
     #[test]
     fn cannot_merge_script_or_bad_version() {
+        assert!(!web("https://example.org/\u{202e}evil"));
+        assert!(web("https://example.org/%E2%80%AEencoded"));
         let mut data = record(10, false);
         data.items[0].url = "javascript:alert(1)".into();
         assert!(Data::default().merged(&data).is_err());

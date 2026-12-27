@@ -15,6 +15,39 @@ pub struct Screen {
     until: Instant,
     bounds: RECT,
     pub origin: String,
+    pub borderless: bool,
+}
+
+pub fn grip(scale: f32) -> i32 {
+    (4. * scale).round() as i32
+}
+pub unsafe fn is_frameless(hwnd: HWND) -> bool {
+    let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+    style & WS_POPUP.0 != 0 && style & WS_THICKFRAME.0 != 0
+}
+pub unsafe fn resize_hit(hwnd: HWND, lp: LPARAM) -> Option<LRESULT> {
+    let mut r = RECT::default();
+    GetWindowRect(hwnd, &mut r).ok()?;
+    let d = grip(GetDpiForWindow(hwnd) as f32 / 96.);
+    let x = lp.0 as i16 as i32;
+    let y = (lp.0 >> 16) as i16 as i32;
+    let hit = match (
+        x < r.left + d,
+        x >= r.right - d,
+        y < r.top + d,
+        y >= r.bottom - d,
+    ) {
+        (true, _, true, _) => HTTOPLEFT,
+        (_, true, true, _) => HTTOPRIGHT,
+        (true, _, _, true) => HTBOTTOMLEFT,
+        (_, true, _, true) => HTBOTTOMRIGHT,
+        (true, _, _, _) => HTLEFT,
+        (_, true, _, _) => HTRIGHT,
+        (_, _, true, _) => HTTOP,
+        (_, _, _, true) => HTBOTTOM,
+        _ => return None,
+    };
+    Some(LRESULT(hit as isize))
 }
 
 pub fn origin(address: &str) -> String {
@@ -25,7 +58,7 @@ pub fn origin(address: &str) -> String {
 }
 
 impl Screen {
-    pub fn enter(hwnd: HWND, address: &str) -> windows::core::Result<Self> {
+    pub fn enter(hwnd: HWND, address: &str, borderless: bool) -> windows::core::Result<Self> {
         unsafe {
             let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let mut info = MONITORINFO {
@@ -33,7 +66,7 @@ impl Screen {
                 ..Default::default()
             };
             GetMonitorInfoW(monitor, &mut info).ok()?;
-            let rect = info.rcMonitor;
+            let mut rect = info.rcMonitor;
             let mut previous = WINDOWPLACEMENT {
                 length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
                 ..Default::default()
@@ -66,7 +99,9 @@ impl Screen {
                 Some(instance),
                 None,
             )?;
+            SetWindowLongPtrW(exit, GWLP_USERDATA, borderless as isize);
             let result = Self {
+                borderless,
                 previous,
                 style,
                 exit,
@@ -76,10 +111,25 @@ impl Screen {
                 origin,
                 until: Instant::now() + Duration::from_millis(2800),
             };
+            if borderless {
+                if IsZoomed(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                }
+                if let Err(err) = GetWindowRect(hwnd, &mut rect) {
+                    result.leave(hwnd);
+                    return Err(err);
+                }
+            }
             SetWindowLongPtrW(
                 hwnd,
                 GWL_STYLE,
-                (style & !((WS_OVERLAPPEDWINDOW | WS_MAXIMIZE).0 as isize)) | WS_POPUP.0 as isize,
+                (style & !((WS_OVERLAPPEDWINDOW | WS_MAXIMIZE).0 as isize))
+                    | WS_POPUP.0 as isize
+                    | if borderless {
+                        WS_THICKFRAME.0 as isize
+                    } else {
+                        0
+                    },
             );
             if let Err(e) = SetWindowPos(
                 hwnd,
@@ -130,7 +180,8 @@ impl Screen {
                     && pos.x >= area.left
                     && pos.x < area.right
                     && pos.y >= 0
-                    && (pos.y < (4.0 * scale) as i32 || (self.shown && pos.y < area.bottom))
+                    && (pos.y < (if self.borderless { 10. } else { 4. } * scale) as i32
+                        || (self.shown && pos.y < area.bottom))
                 {
                     self.until = self.until.max(now + Duration::from_millis(1150));
                 }
@@ -163,7 +214,30 @@ impl Screen {
 unsafe extern "system" fn exit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
+        WM_LBUTTONDOWN if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0 => {
+            if (lp.0 as i16 as i32) < (270 * GetDpiForWindow(hwnd) / 96) as i32 {
+                if let Ok(parent) = GetParent(hwnd) {
+                    let mut cursor = POINT::default();
+                    if GetCursorPos(&mut cursor).is_ok() {
+                        let packed = ((cursor.y as u16 as u32) << 16) | (cursor.x as u16 as u32);
+                        let _ = ReleaseCapture();
+                        SendMessageW(
+                            parent,
+                            WM_NCLBUTTONDOWN,
+                            Some(WPARAM(HTCAPTION as usize)),
+                            Some(LPARAM(packed as isize)),
+                        );
+                    }
+                }
+            }
+            return LRESULT(0);
+        }
         WM_LBUTTONUP => {
+            if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0
+                && (lp.0 as i16 as i32) < (270 * GetDpiForWindow(hwnd) / 96) as i32
+            {
+                return LRESULT(0);
+            }
             if let Ok(parent) = GetParent(hwnd) {
                 post(parent, Event::Action(Action::ExitPanel));
             }
@@ -176,7 +250,11 @@ unsafe extern "system" fn exit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if GetClientRect(hwnd, &mut r).is_ok() && r.right > 0 && r.bottom > 0 {
                 let mut title = [0u16; 512];
                 let n = GetWindowTextW(hwnd, &mut title) as usize;
-                let site = String::from_utf16_lossy(&title[..n]);
+                let borderless = GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0;
+                let mut site = String::from_utf16_lossy(&title[..n]);
+                if borderless {
+                    site = format!("Drag   ·   {site}");
+                }
                 let scale = GetDpiForWindow(hwnd) as f32 / 96.;
                 let mut p = Canvas::new(dc, r.right, r.bottom, scale);
                 p.fill(bx(0, 0, 461, 45), 0x101b1d);
@@ -186,7 +264,11 @@ unsafe extern "system" fn exit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 p.glass(bx(270, 6, 183, 32), 9, 0x203c34);
                 p.text(
                     bx(270, 6, 183, 32),
-                    "Exit full screen    ·    Esc",
+                    if borderless {
+                        "Exit borderless   ·   Esc"
+                    } else {
+                        "Exit full screen    ·    Esc"
+                    },
                     13,
                     true,
                     0xadf1d1,

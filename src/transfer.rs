@@ -1,8 +1,8 @@
-//! User-selected exports only. This module never opens a browser profile,
-//! credential store or network connection. Imported text is never rendered as HTML.
+//! Preview user-selected exports and local browser data before writing anything.
+//! Imported text is never rendered as HTML. Discovery and SQLite reads live in local.
+pub mod local;
 use crate::{
-    model::{self, Data, Entry, Library, Prefs},
-    router,
+    model::{self, Data, Entry, Library},
     session::{self, Link, Snapshot},
 };
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs,
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -375,7 +375,8 @@ pub struct Preview {
 pub struct Applied {
     pub links: usize,
     pub groups: usize,
-    pub shared: usize,
+    /// None if the archive was committed but the optional library copy failed.
+    pub shared: Option<usize>,
 }
 impl Preview {
     pub fn selected(&self) -> usize {
@@ -386,9 +387,8 @@ impl Preview {
             .map(|(n, _)| n)
             .sum()
     }
-    fn bookmarks(&self, lib: &Library) -> Data {
+    fn bookmarks(&self, lib: &Data) -> Data {
         let known: HashSet<_> = lib
-            .data
             .items
             .iter()
             .filter(|i| i.kind == "bookmark")
@@ -415,8 +415,40 @@ impl Preview {
         Data { version: 1, items }
     }
 }
+pub enum Input {
+    File(PathBuf),
+    Browser(local::Source),
+}
+pub type Review = std::thread::JoinHandle<Result<Archive, String>>;
+impl Input {
+    pub fn review(self, base: PathBuf, lib: Data) -> std::io::Result<Review> {
+        std::thread::Builder::new()
+            .name("import-preview".into())
+            .spawn(move || {
+                let mut a = Archive::default();
+                a.load(&base)?;
+                match self {
+                    Self::File(file) => a.prepare(&file, &lib)?,
+                    Self::Browser(source) => {
+                        let (records, unavailable) = source.read()?;
+                        a.prepare_items(records, &lib).map_err(|e| {
+                            if unavailable {
+                                "No new links. Some data was unavailable. Try Sable Transfer."
+                                    .to_owned()
+                            } else {
+                                e
+                            }
+                        })?;
+                        a.unavailable = unavailable;
+                    }
+                }
+                Ok(a)
+            })
+    }
+}
 #[derive(Default)]
 pub struct Archive {
+    pub unavailable: bool,
     pub items: Vec<Item>,
     pub preview: Option<Preview>,
     pub filter: usize,
@@ -471,8 +503,10 @@ impl Archive {
             .map(|(i, _)| i)
             .collect();
     }
-    pub fn prepare(&mut self, file: &Path, lib: &Library) -> Result<(), String> {
-        let parsed = parse(&read_file(file)?)?;
+    pub fn prepare(&mut self, file: &Path, lib: &Data) -> Result<(), String> {
+        self.prepare_items(parse(&read_file(file)?)?, lib)
+    }
+    fn prepare_items(&mut self, parsed: Vec<Item>, lib: &Data) -> Result<(), String> {
         let total = parsed.len();
         let mut counts = [0; 6];
         let mut incoming = Vec::new();
@@ -483,6 +517,9 @@ impl Archive {
             let Some(r) = raw.normalize() else {
                 continue;
             };
+            if model::sensitive(&r.url) {
+                continue;
+            }
             if let Some(prior) = old.get(&r.key()) {
                 if r.stamp <= prior.stamp
                     && r.visits <= prior.visits
@@ -514,7 +551,7 @@ impl Archive {
         };
         let additions = preview.bookmarks(lib);
         preview.to_share = additions.items.len();
-        preview.can_share = preview.to_share > 0 && lib.data.merged(&additions).is_ok();
+        preview.can_share = preview.to_share > 0 && lib.merged(&additions).is_ok();
         preview.library = preview.can_share;
         self.preview = Some(preview);
         Ok(())
@@ -523,7 +560,6 @@ impl Archive {
         &mut self,
         base: &Path,
         lib: &mut Library,
-        prefs: &mut Prefs,
         saved: &mut Vec<Snapshot>,
     ) -> Result<Applied, String> {
         let plan = self.preview.as_ref().ok_or("Please choose a new file.")?;
@@ -533,7 +569,6 @@ impl Archive {
         let mut by_group = BTreeMap::<_, Vec<&Item>>::new();
         let mut keys = HashSet::new();
         let mut rows = Vec::new();
-        let mut imported = Vec::new();
         for row in &plan.incoming {
             if !plan.chosen[row.kind as usize] {
                 continue;
@@ -543,12 +578,6 @@ impl Archive {
                     .entry((row.kind as usize, row.group.as_str()))
                     .or_default()
                     .push(row);
-            }
-            if matches!(row.kind, Kind::Open | Kind::History | Kind::Recent) {
-                let site = model::host(&row.url);
-                if router::reading_host(&site) {
-                    imported.push(site);
-                }
             }
             keys.insert(row.key());
             rows.push(row);
@@ -605,26 +634,23 @@ impl Archive {
             }
         }
         let additions = if plan.library && plan.chosen[0] {
-            Some(plan.bookmarks(lib))
+            Some(plan.bookmarks(&lib.data))
         } else {
             None
         };
         if let Some(add) = &additions {
             lib.data.merged(add)?;
         }
-        model::write_atomic(&base.join("Imported.json"), &bytes).map_err(|e| e.to_string())?;
+        session::Session::publish_import(base, &bytes, &snapshots)?;
         let groups = snapshots.len();
         saved.splice(0..0, snapshots);
-        prefs.imported_sites.extend(imported);
-        let mut shared = 0;
-        if let Some(add) = additions {
-            if lib.merge(&add).is_err() {
-                return Err(
-                    "Imported locally. Could not add bookmarks to the sync library.".into(),
-                );
-            }
-            shared = add.items.len();
-        }
+        // Consume the preview once the archive is durable. A failed optional
+        // library copy must never offer to import the same groups twice.
+        self.preview = None;
+        let shared = match additions {
+            Some(add) => lib.merge(&add).ok().map(|_| add.items.len()),
+            None => Some(0),
+        };
         Ok(Applied {
             links,
             groups,
@@ -632,11 +658,45 @@ impl Archive {
         })
     }
     pub fn clear(&mut self, base: &Path) -> Result<(), String> {
+        session::require_saved_groups(base)?;
         let empty = br#"{"format":"sable-transfer","version":1,"items":[]}"#;
         model::write_atomic(&base.join("Imported.json"), empty).map_err(|e| e.to_string())?;
         *self = Self::default();
         Ok(())
     }
+}
+// Open only the two packaged resources from a user click in the transfer screen.
+pub fn open_help(guide: bool) -> Result<(), String> {
+    use windows::{
+        core::{w, HSTRING, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let name = if guide {
+        "Transfer guide.html"
+    } else {
+        "Sable Transfer"
+    };
+    let path = exe.with_file_name(name);
+    if (guide && !path.is_file()) || (!guide && !path.join("manifest.json").is_file()) {
+        return Err(format!(
+            "Missing {name}. Extract the entire Sable ZIP first."
+        ));
+    }
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(path.as_os_str()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err(format!("Open {name} next to Sable.exe."));
+    }
+    Ok(())
 }
 pub fn choose(hwnd: windows::Win32::Foundation::HWND) -> Option<std::path::PathBuf> {
     use windows::{
@@ -658,7 +718,7 @@ pub fn choose(hwnd: windows::Win32::Foundation::HWND) -> Option<std::path::PathB
         dlg.SetFileTypes(&[
             COMDLG_FILTERSPEC {
                 pszName: w!("Browser data (HTML, JSON, Bookmarks)"),
-                pszSpec: w!("*.html;*.htm;*.json;Bookmarks"),
+                pszSpec: w!("*.html;*.htm;*.json;Bookmarks;AccountBookmarks"),
             },
             COMDLG_FILTERSPEC {
                 pszName: w!("All files"),
@@ -680,6 +740,19 @@ pub fn choose(hwnd: windows::Win32::Foundation::HWND) -> Option<std::path::PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sensitive_addresses_are_not_offered_for_import() {
+        for address in [
+            "https://example.org/?ToKen=x",
+            "https://example.org/#id_token=x",
+            "https://example.org/user/reset-password/123",
+            "https://example.org/#/done?%63ode=x",
+            "https://example.org/oauth2/callback",
+        ] {
+            assert!(model::sensitive(address));
+        }
+        assert!(!model::sensitive("https://example.org/?q=token#news"));
+    }
     #[test]
     fn netscape_chrome_export_without_execution() {
         let html = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
@@ -714,6 +787,30 @@ mod tests {
         assert!(parse("not a transfer").is_err());
     }
     #[test]
+    fn failed_library_copy_commits_archive_once_without_a_stale_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let path = base.join("Library.json");
+        let mut lib = Library::open(path.clone()).unwrap();
+        let mut archive = Archive::default();
+        archive
+            .prepare(Path::new("tests/transfer-sample.json"), &lib.data)
+            .unwrap();
+        // Simulate an unavailable library destination without touching the archive.
+        fs::create_dir(path).unwrap();
+        let mut saved = vec![];
+        let result = archive.apply(base, &mut lib, &mut saved).unwrap();
+        assert_eq!(result.shared, None);
+        assert_eq!(result.groups, 2);
+        assert_eq!(session::Session::open_profile(base).unwrap().saved, saved);
+        assert!(lib.data.items.is_empty());
+        assert!(archive.preview.is_none());
+        assert!(archive.apply(base, &mut lib, &mut saved).is_err());
+        assert_eq!(saved.len(), 2);
+        archive.load(base).unwrap();
+        assert_eq!(archive.items.len(), result.links);
+    }
+    #[test]
     fn selective_transfer_keeps_local_history_private_and_deduplicates() {
         let base = std::env::current_dir()
             .unwrap()
@@ -724,29 +821,32 @@ mod tests {
         let file = Path::new("tests/transfer-sample.json");
         let mut archive = Archive::default();
         archive.load(&base).unwrap();
-        archive.prepare(file, &lib).unwrap();
-        let mut prefs = Prefs::default();
+        archive.prepare(file, &lib.data).unwrap();
         let mut saved = vec![];
         assert_eq!(archive.preview.as_ref().unwrap().counts, [1, 2, 1, 1, 1, 1]);
         archive.preview.as_mut().unwrap().chosen[2] = false;
-        let result = archive
-            .apply(&base, &mut lib, &mut prefs, &mut saved)
-            .unwrap();
-        assert_eq!((result.links, result.groups, result.shared), (6, 1, 1));
+        let result = archive.apply(&base, &mut lib, &mut saved).unwrap();
+        assert_eq!(
+            (result.links, result.groups, result.shared),
+            (6, 1, Some(1))
+        );
         assert_eq!(saved[0].active, 1);
+        assert_eq!(session::Session::open_profile(&base).unwrap().saved, saved);
         assert_eq!(lib.data.items.len(), 1);
         assert!(!lib.data.items[0].url.contains("wiki"));
-        assert!(prefs.imported_sites.contains("en.wikipedia.org"));
         archive.load(&base).unwrap();
         archive.search(4, "science");
         assert_eq!(archive.visible.len(), 1);
-        archive.prepare(file, &lib).unwrap();
+        archive.prepare(file, &lib.data).unwrap();
         assert_eq!(archive.preview.as_ref().unwrap().selected(), 1);
-        archive
-            .apply(&base, &mut lib, &mut prefs, &mut saved)
-            .unwrap();
+        archive.apply(&base, &mut lib, &mut saved).unwrap();
         archive.load(&base).unwrap();
-        assert!(archive.prepare(file, &lib).is_err());
+        assert!(archive.prepare(file, &lib.data).is_err());
+        assert!(archive.clear(&base).is_err());
+        assert_eq!(
+            session::Session::open_profile(&base).unwrap().saved.len(),
+            2
+        );
         archive.clear(&base).unwrap();
         archive.load(&base).unwrap();
         assert!(archive.items.is_empty());

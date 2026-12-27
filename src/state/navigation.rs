@@ -1,0 +1,357 @@
+//! Tab lifecycle, engine changes and navigation completion.
+//! A view ticket identifies a control. A navigation ID identifies a document
+//! request within the control. Neither is an index in the tab strip.
+use super::*;
+
+impl Tab {
+    pub(super) fn from_link(l: Link) -> Self {
+        Self {
+            url: l.url,
+            title: l.title,
+            group: l.group,
+            ..Self::home()
+        }
+    }
+    pub(super) fn home() -> Self {
+        Self {
+            group: session::DEFAULT.into(),
+            ticket: 0,
+            opener: None,
+            title: "New tab".into(),
+            url: String::new(),
+            engine: None,
+            why: "",
+            page: None,
+            servo: None,
+            loading: false,
+            navigation: None,
+            error: None,
+            hidden: None,
+            parked: None,
+            volume: Default::default(),
+            boost_id: 0,
+            applied: 100,
+            retry_volume: None,
+        }
+    }
+    pub fn live(&self) -> bool {
+        self.page.is_some() || self.servo.as_ref().is_some_and(|s| s.attached())
+    }
+    pub(super) fn reset_volume(&mut self) {
+        self.volume = Default::default();
+        self.applied = 100;
+        self.boost_id = self.boost_id.wrapping_add(1);
+        self.retry_volume = None;
+    }
+    pub(super) fn begin_navigation(&mut self, navigation: u64) {
+        if self.navigation != Some(navigation) {
+            self.reset_volume();
+            self.navigation = Some(navigation);
+        }
+        self.loading = true;
+    }
+    pub(super) fn finish_navigation(&mut self, navigation: u64) -> bool {
+        if self.navigation != Some(navigation) {
+            return false;
+        }
+        self.navigation = None;
+        self.loading = false;
+        true
+    }
+    pub(super) fn off(&mut self) {
+        self.navigation = None;
+        self.reset_volume();
+        self.ticket = 0;
+        self.opener = None;
+        self.page = None;
+        self.servo = None;
+        self.loading = false;
+        self.hidden = None;
+        self.parked = None;
+        self.error = None;
+    }
+    pub(super) fn fail(&mut self, msg: String) {
+        self.off();
+        self.error = Some(msg);
+    }
+}
+
+impl App {
+    pub(super) fn init_edge(&mut self, id: u64) {
+        if self.prefs.mode == Mode::Lite {
+            return;
+        }
+        let err = if let Some(env) = &self.env {
+            chromium::create(env, self.hwnd, id, self.private).err()
+        } else if !self.starting {
+            self.starting = true;
+            self.epoch += 1;
+            chromium::start(
+                self.hwnd,
+                &self.base.join("WebView2"),
+                self.epoch,
+                !self.isolated && !self.private,
+            )
+            .err()
+        } else {
+            None
+        };
+        if let Some(e) = err {
+            self.starting = false;
+            if id == self.host_ticket {
+                self.extension_host_error(e.to_string());
+                return;
+            }
+            if let Some(i) = self.tab_index(id) {
+                self.tabs[i].fail(format!("WebView2 could not start. {e}"));
+            }
+        }
+    }
+    pub fn decision(&self, url: &str, mode: Mode) -> router::Decision {
+        let site = host(url);
+        router::decide(&self.prefs, mode, &site, self.servo_failed.contains(&site))
+    }
+    pub(super) fn load(&mut self, url: String) {
+        if !navigable(&url) {
+            self.notice("Only ordinary HTTP and HTTPS links can open.");
+            return;
+        }
+        let opening = self.current().ticket == 0;
+        self.cancel_windows(self.current().ticket);
+        self.tabs[self.sel].opener = None;
+        if let Some(player) = self.player.as_mut() {
+            player.pending_full = opening && player.options.fullscreen_on_start;
+        }
+        let choice = if self.player.is_some() {
+            router::Decision {
+                engine: Engine::Chromium,
+                reason: "Play uses Chromium for game compatibility.",
+            }
+        } else {
+            self.decision(&url, self.prefs.mode)
+        };
+        let engine = choice.engine;
+        self.tabs[self.sel].why = choice.reason;
+        self.set_panel(Panel::Page);
+        self.focus_web();
+        let i = self.sel;
+        if engine == Engine::Chromium && self.tabs[i].page.is_some() {
+            let t = &mut self.tabs[i];
+            t.url = url.clone();
+            t.navigation = None;
+            t.loading = true;
+            if let Err(e) = t.page.as_ref().unwrap().open(&url) {
+                t.fail(e.to_string());
+            }
+            self.update_address();
+            self.layout();
+            return;
+        }
+        self.tabs[i].off();
+        self.serial += 1;
+        let id = self.serial;
+        let t = &mut self.tabs[i];
+        t.url = url.clone();
+        t.ticket = id;
+        t.title = host(&url);
+        t.loading = true;
+        t.engine = Some(engine);
+        self.update_address();
+        match engine {
+            Engine::Chromium => self.init_edge(id),
+            Engine::Servo => {
+                match servo::Servo::start(&url, &self.base, self.prefs.oled, self.w, self.h - TOP) {
+                    Ok(s) => self.tabs[i].servo = Some(s),
+                    Err(e) => {
+                        self.servo_failed.insert(host(&url));
+                        self.tabs[i].fail(e);
+                        if self.prefs.mode == Mode::Auto {
+                            self.load(url);
+                            self.notice("Servo could not start. Using Chromium.");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        self.layout();
+    }
+    pub(super) fn select(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        self.set_full(false);
+        if self.current().group != self.tabs[i].group {
+            self.first = 0;
+        }
+        self.sel = i;
+        self.manual_scroll = false;
+        self.top_edit = false;
+        if let Some(mode) = self.tabs[i].parked.take() {
+            let mut player = Player::new(&self.base);
+            player.manual(mode);
+            self.player = Some(player);
+        }
+        self.set_panel(Panel::Page);
+        self.update_address();
+        if self.current().ticket == 0 && !self.home() && self.current().error.is_none() {
+            self.load(self.current().url.clone());
+        } else if self.home() {
+            self.focus_edit()
+        } else {
+            self.focus_web()
+        }
+        self.layout();
+    }
+    pub(super) fn new_tab(&mut self) {
+        let group = self.current().group.clone();
+        self.tabs.push(Tab {
+            group,
+            ..Tab::home()
+        });
+        self.select(self.tabs.len() - 1);
+    }
+    pub(super) fn close_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        if self.private && self.tabs.len() == 1 {
+            self.do_action(Action::EndPrivate);
+            return;
+        }
+        let previous = self.current().group.clone();
+        let opener = self.tabs[i].opener;
+        self.cancel_windows(self.tabs[i].ticket);
+        self.tabs.remove(i);
+        if i != self.sel {
+            if i < self.sel {
+                self.sel -= 1;
+            }
+            // Closing a background tab must not end fullscreen, reset the
+            // current panel or discard an in-progress address edit.
+            self.layout();
+            return;
+        }
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::home());
+        }
+        let next = opener
+            .and_then(|source| self.tab_index(source))
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.group == previous)
+                    .min_by_key(|(j, _)| j.abs_diff(i))
+                    .map(|(j, _)| j)
+            })
+            .unwrap_or(i.min(self.tabs.len() - 1));
+        self.sel = next;
+        self.select(next);
+    }
+    pub(super) fn route_change(&mut self, mode: Mode, site: Option<Option<Engine>>) {
+        let url = self.current().url.clone();
+        let id = host(&url);
+        let switched = self.current().engine == Some(Engine::Servo)
+            && (mode == Mode::Chromium || site == Some(Some(Engine::Chromium)));
+        if let Some(engine) = site {
+            self.prefs.set_rule(&id, engine);
+            self.servo_failed.remove(&id);
+        }
+        // Learn only from the foreground tab the user was looking at. A
+        // global toggle is not a verdict on every background tab.
+        if switched {
+            self.prefs.prefer_after_switch(&url);
+        }
+        self.prefs.mode = mode;
+        if mode == Mode::Lite {
+            self.epoch += 1;
+            self.extension_query = None;
+            self.pending_windows.clear();
+            self.starting = false;
+        }
+        let choice = self.decision(&url, mode);
+        for (index, t) in self.tabs.iter_mut().enumerate() {
+            if t.url == "about:blank" && mode == Mode::Lite {
+                t.off();
+                t.url.clear();
+                t.title = "New tab".into();
+                t.engine = None;
+            }
+            if t.url.is_empty() {
+                continue;
+            }
+            // A site override applies to this host. Other pages keep running.
+            if site.is_some() && host(&t.url) != id {
+                continue;
+            }
+            if mode == Mode::Auto && index != self.sel && site.is_none() {
+                continue;
+            }
+            let engine = if index == self.sel || site.is_some() {
+                choice.engine
+            } else if mode == Mode::Lite {
+                Engine::Servo
+            } else {
+                Engine::Chromium
+            };
+            if t.engine != Some(engine) {
+                t.off();
+                t.engine = Some(engine);
+            }
+            if index == self.sel {
+                t.why = choice.reason;
+            }
+        }
+        self.select(self.sel);
+        self.save_prefs();
+    }
+
+    pub(super) fn sync_servo(&mut self) {
+        let mut changed = false;
+        for t in &mut self.tabs {
+            if let Some((url, title)) = t
+                .servo
+                .as_ref()
+                .and_then(|s| s.bar.as_ref())
+                .and_then(|b| b.take())
+            {
+                if t.url != url || t.title != title {
+                    if host(&t.url) != host(&url) {
+                        t.why = "The existing tab kept its engine during navigation.";
+                    }
+                    t.url = url;
+                    t.title = title;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.pending_save
+                .get_or_insert_with(|| Instant::now() + Duration::from_millis(600));
+            self.refresh();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn late_navigation_completion_cannot_finish_a_newer_page() {
+        let mut t = Tab::home();
+        t.begin_navigation(20);
+        t.begin_navigation(31);
+        t.volume.level = 200;
+        t.begin_navigation(31); // redirect of the same request
+        assert_eq!(t.volume.level, 200);
+        assert!(!t.finish_navigation(20));
+        assert!(t.loading);
+        assert!(t.finish_navigation(31));
+        assert!(!t.loading);
+        assert!(!t.finish_navigation(31));
+        t.begin_navigation(45);
+        t.off();
+        assert!(!t.finish_navigation(45));
+    }
+}

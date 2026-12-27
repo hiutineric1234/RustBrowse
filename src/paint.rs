@@ -83,6 +83,7 @@ pub struct Canvas {
     pub scale: f32,
     wd: i32,
     ht: i32,
+    clip_top: i32,
     fonts: BTreeMap<(i32, bool), HFONT>,
 }
 impl Drop for Canvas {
@@ -92,12 +93,12 @@ impl Drop for Canvas {
             let _ = BitBlt(
                 self.target,
                 0,
-                0,
+                self.clip_top,
                 self.wd,
-                self.ht,
+                self.ht - self.clip_top,
                 Some(self.dc),
                 0,
-                0,
+                self.clip_top,
                 SRCCOPY,
             );
             SelectObject(self.dc, self.old);
@@ -130,9 +131,13 @@ impl Canvas {
                 g,
                 wd,
                 ht,
+                clip_top: 0,
                 fonts: BTreeMap::new(),
             }
         }
+    }
+    pub fn below(&mut self, y: i32) {
+        self.clip_top = ((y as f32 * self.scale).round() as i32).clamp(0, self.ht);
     }
     fn brush(&self, c: u32, draw: impl FnOnce(*mut GpBrush)) {
         unsafe {
@@ -306,7 +311,7 @@ impl Canvas {
             GdipFillEllipse(self.g, b, x - r, y - r, r * 2., r * 2.);
         });
     }
-    pub fn arc(&self, x: i32, y: i32, r: i32, start: f32, sweep: f32, c: u32, t: f32) {
+    pub fn arc(&self, (x, y): (i32, i32), r: i32, start: f32, sweep: f32, c: u32, t: f32) {
         self.pen(c, t, |p| unsafe {
             GdipDrawArcI(self.g, p, x - r, y - r, r * 2, r * 2, start, sweep);
         });
@@ -388,7 +393,7 @@ impl Canvas {
                 line(&[(7, 0), (1, 6)]);
             }
             "reload" => {
-                self.arc(x, y, 7, 16., 298., c, 1.6);
+                self.arc((x, y), 7, 16., 298., c, 1.6);
                 line(&[(6, -8), (6, -4), (2, -4)]);
             }
             "house" => {
@@ -404,6 +409,36 @@ impl Canvas {
                     (6, -2),
                 ]);
             }
+            "music" => {
+                line(&[(-5, 5), (-5, -6), (6, -8), (6, 3)]);
+                self.circle((x - 8) as f32, (y + 5) as f32, 3., c);
+                self.circle((x + 3) as f32, (y + 3) as f32, 3., c);
+            }
+            "sound" => {
+                line(&[
+                    (-9, -3),
+                    (-5, -3),
+                    (0, -7),
+                    (0, 7),
+                    (-5, 3),
+                    (-9, 3),
+                    (-9, -3),
+                ]);
+                self.arc((x, y), 5, -48., 96., c, 1.5);
+                self.arc((x, y), 9, -48., 96., c, 1.5);
+            }
+            "private" => {
+                line(&[(-6, -1), (-4, -7), (4, -7), (6, -1)]);
+                line(&[(-9, -1), (9, -1)]);
+                self.arc((x - 4, y + 5), 3, 0., 360., c, 1.5);
+                self.arc((x + 4, y + 5), 3, 0., 360., c, 1.5);
+                line(&[(-1, 4), (1, 4)]);
+            }
+            "import" => {
+                line(&[(0, -8), (0, 2)]);
+                line(&[(-4, -2), (0, 2), (4, -2)]);
+                line(&[(-7, 2), (-7, 7), (7, 7), (7, 2)]);
+            }
             "new" => {
                 line(&[(-6, 0), (6, 0)]);
                 line(&[(0, -6), (0, 6)]);
@@ -413,7 +448,7 @@ impl Canvas {
                 line(&[(-4, 4), (4, -4)]);
             }
             "search" => {
-                self.arc(x - 2, y - 2, 6, 0., 360., c, 1.7);
+                self.arc((x - 2, y - 2), 6, 0., 360., c, 1.7);
                 line(&[(3, 3), (8, 8)]);
             }
             "send" => line(&[
@@ -441,8 +476,8 @@ impl Canvas {
                 line(&[(1, -6), (4, -7), (8, 6), (5, 7), (1, -6)]);
             }
             "sync" => {
-                self.arc(x, y, 7, 195., 128., c, 1.6);
-                self.arc(x, y, 7, 15., 128., c, 1.6);
+                self.arc((x, y), 7, 195., 128., c, 1.6);
+                self.arc((x, y), 7, 15., 128., c, 1.6);
                 line(&[(6, -8), (6, -4), (2, -4)]);
                 line(&[(-6, 8), (-6, 4), (-2, 4)]);
             }
@@ -475,6 +510,79 @@ impl Canvas {
                     self.circle((x + r) as f32, y as f32, 1.55, c);
                 }
             }
+            "pin" => {
+                line(&[
+                    (-1, -7),
+                    (7, 1),
+                    (5, 2),
+                    (0, 0),
+                    (-3, 5),
+                    (-6, 2),
+                    (-1, -2),
+                    (-2, -6),
+                    (-1, -7),
+                ]);
+                line(&[(-4, 4), (-8, 8)]);
+            }
+            "puzzle" => {
+                line(&[
+                    (-7, -5),
+                    (-2, -5),
+                    (-2, -8),
+                    (1, -9),
+                    (3, -8),
+                    (3, -5),
+                    (7, -5),
+                    (7, -1),
+                    (4, -1),
+                    (3, 1),
+                    (4, 3),
+                    (7, 3),
+                    (7, 7),
+                    (-7, 7),
+                    (-7, 3),
+                    (-9, 2),
+                    (-9, 0),
+                    (-7, -1),
+                    (-7, -5),
+                ]);
+            }
+            "window" => line(&[(-8, -6), (8, -6), (8, 6), (-8, 6), (-8, -6)]),
+            "history" => {
+                self.arc((x, y), 7, 200., 323., c, 1.6);
+                line(&[(0, -4), (0, 0), (4, 2)]);
+            }
+            "moon" => {
+                self.arc((x, y), 7, -40., 286., c, 1.6);
+                line(&[(-3, -6), (-5, -2), (-3, 3), (2, 4), (6, 2)]);
+            }
+            "leaf" => {
+                line(&[(-6, 5), (-6, 0), (-3, -4), (7, -8), (6, 2), (2, 6), (-6, 5)]);
+                line(&[(-8, 8), (2, -2)]);
+            }
+            "keyboard" => {
+                line(&[(-9, -6), (9, -6), (9, 6), (-9, 6), (-9, -6)]);
+                for dx in [-6, -2, 2, 6] {
+                    line(&[(dx, -2), (dx + 1, -2)]);
+                }
+                line(&[(-5, 2), (5, 2)]);
+            }
+            "rail" => {
+                line(&[(-8, -6), (8, -6), (8, 6), (-8, 6), (-8, -6)]);
+                line(&[(-2, -6), (-2, 6)]);
+                line(&[(-6, -2), (-5, -2)]);
+                line(&[(-6, 1), (-5, 1)]);
+            }
+            "key" => {
+                self.arc((x - 4, y - 3), 4, 0., 360., c, 1.7);
+                line(&[(-1, 0), (6, 7), (8, 5)]);
+                line(&[(3, 4), (5, 2)]);
+            }
+            "pencil" => {
+                line(&[(-7, 7), (-6, 2), (4, -8), (8, -4), (-2, 6), (-7, 7)]);
+                line(&[(2, -6), (6, -2)]);
+            }
+            "up" => line(&[(-4, 2), (0, -2), (4, 2)]),
             "down" => line(&[(-4, -2), (0, 2), (4, -2)]),
             "next" => line(&[(-2, -4), (2, 0), (-2, 4)]),
             "check" => line(&[(-6, 0), (-2, 4), (6, -5)]),
@@ -483,7 +591,7 @@ impl Canvas {
                 line(&[(3, -5), (3, 5)]);
             }
             "globe" => {
-                self.arc(x, y, 7, 0., 360., c, 1.4);
+                self.arc((x, y), 7, 0., 360., c, 1.4);
                 line(&[(-7, 0), (7, 0)]);
                 self.pen(c, 1.2, |p| unsafe {
                     GdipDrawEllipseI(self.g, p, x - 3, y - 7, 6, 14);

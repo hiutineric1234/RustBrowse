@@ -1,5 +1,5 @@
 # Build Sable x64 and bundle the unmodified official Servo distribution.
-param([switch]$Fetch)
+param([switch]$Fetch,[switch]$Stage)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $download = $Fetch.IsPresent
@@ -19,7 +19,7 @@ cargo build --offline --locked --release
 if ($LASTEXITCODE) {throw 'Windows build failed'}
 $loader=Get-ChildItem -Path "$env:CARGO_HOME/registry/src/*/webview2-com-sys-0.39.1/x64/WebView2Loader.dll" | Select-Object -First 1
 if ((Get-FileHash -LiteralPath $loader.FullName).Hash -ne '86545B66CDB0603BC26B626FB9AD610CB6E71F28D468F5EA66DF23B03DDA96D5') {throw 'WebView2 loader checksum mismatch'}
-$bundle="$root/dist/Sable-Windows"
+$bundle=if($Stage){"$root/target/packaging/Sable-Windows"}else{"$root/dist/Sable-Windows"}
 New-Item -ItemType Directory -Force -Path $bundle,"$bundle/notices" | Out-Null
 tar.exe -xf $zip -C $bundle
 if ($LASTEXITCODE) { throw 'Servo extraction failed' }
@@ -31,9 +31,10 @@ if (!(Test-Path "$root/.tools/servo/servoshell.exe")) {
 Copy-Item -LiteralPath "$root/assets/sable-dark.css" -Destination "$root/.tools/servo"
 Copy-Item -LiteralPath "$root/assets/sable-dark.css" -Destination "$bundle/servo"
 Copy-Item -LiteralPath "$root/target/release/sable.exe" -Destination "$bundle/Sable.exe" -Force
-Copy-Item -LiteralPath "$root/target/release/sable.exe" -Destination "$bundle/Sable Play.exe" -Force
-Copy-Item -LiteralPath $loader.FullName -Destination $bundle -Force
-Copy-Item -LiteralPath "$root/Getting Started.txt" -Destination $bundle
+if(!(Test-Path -LiteralPath "$bundle/WebView2Loader.dll") -or (Get-FileHash -LiteralPath "$bundle/WebView2Loader.dll").Hash -ne (Get-FileHash -LiteralPath $loader.FullName).Hash){
+    Copy-Item -LiteralPath $loader.FullName -Destination $bundle -Force
+}
+Copy-Item -LiteralPath "$root/Getting Started.txt","$root/Transfer guide.html" -Destination $bundle
 Copy-Item -LiteralPath "$root/THIRD-PARTY.md" -Destination $bundle
 Copy-Item -LiteralPath "$root/third-party/Microsoft-WebView2.txt","$root/third-party/webview2-rs.txt","$root/third-party/Apache-2.0.txt" -Destination "$bundle/notices"
 $transfer=@('manifest.json','collect.js','open.js','transfer.html','transfer.css','transfer.js')
@@ -62,13 +63,13 @@ foreach ($key in ($licenseTexts.Keys | Sort-Object)){
 [IO.File]::WriteAllText("$bundle/notices/Rust-packages.txt",$notices.ToString())
 # Only package our known build outputs and the exact paths in the verified archive.
 # Never include user profiles or other files that may have been placed in dist.
-$files=@('Sable.exe','Sable Play.exe','WebView2Loader.dll','Getting Started.txt','THIRD-PARTY.md','notices/Microsoft-WebView2.txt','notices/webview2-rs.txt','notices/Apache-2.0.txt','notices/Rust-packages.txt','servo/sable-dark.css')
+$files=@('Sable.exe','Transfer guide.html','WebView2Loader.dll','Getting Started.txt','THIRD-PARTY.md','notices/Microsoft-WebView2.txt','notices/webview2-rs.txt','notices/Apache-2.0.txt','notices/Rust-packages.txt','servo/sable-dark.css')
 $files+=@($transfer | ForEach-Object {"Sable Transfer/$_"})
 $upstream=[IO.Compression.ZipFile]::OpenRead($zip)
 try {
     $files+=@($upstream.Entries | Where-Object { $_.Name -and $_.FullName.StartsWith('servo/') } | ForEach-Object FullName)
 } finally { $upstream.Dispose() }
-$final="$root/dist/Sable-Windows-x64.zip"
+$final=if($Stage){"$root/target/packaging/Sable-Windows-x64.zip"}else{"$root/dist/Sable-Windows-x64.zip"}
 $stream=[IO.File]::Create("$final.build")
 try {
     $output=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create,$true)

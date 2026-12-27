@@ -1,91 +1,106 @@
-Sable 0.1  |  Windows x64
+Sable 0.2  |  Windows x64
 ==========================
 
-解壓成個 Sable-Windows 資料夾，保留 servo 同 WebView2Loader.dll，再開 Sable.exe。
-首次開新分頁會用原生介面。啟動時只會載入上次選中嘅網頁，其餘分頁撳開先載入。
+繁體中文
+--------
 
-左上角 Main 或 Ctrl+G 可新增群組、移動目前分頁同儲存整組分頁。
-撳 Ctrl+S 會儲存當前群組，之後可喺 Saved 重開副本。
-重開時會還原分頁、網址同選中位置。表格內容、播放進度同上一頁紀錄唔保證保留。
+解壓成個 Sable-Windows 資料夾，保留 WebView2Loader.dll 同 servo，再開 Sable.exe。
+升級前請先儲存手上工作，正常關閉所有舊視窗。資料儲存喺 %LOCALAPPDATA%\Sable。
 
-右上角 Auto 可切換引擎。On 用 Chromium，Off 用實驗版 Servo。
-建議影片、外掛同複雜網站用 On。Servo 唔適合登入敏感網站。
-用最上面 Sable 嘅 + 加分頁。Servo 內層分頁只跟最後讀到嘅網址。
-OLED 可隨時切換。唔係所有網站都會跟深色設定。
-開網頁後撳網址列旁邊嘅四角圖示或 F11 進入全螢幕。撳 Esc、F11 或移動滑鼠至
-畫面頂部中央，撳 Exit full screen 退出。離開目前網站時會自動顯示工具列。
-Android 版用 ••• → 全螢幕，按手機返回鍵或返回手勢退出。
+第一次搬資料
 
-要裝外掛，先開 Chromium 網頁，撳右上角 ••• → Extensions → Load unpacked…
-只揀你信任、包含 manifest.json 嘅資料夾，保留原資料夾，再重新載入網頁。
-唔支援直接從 Chrome Web Store 安裝，依賴 Chrome 工具列嘅功能可能用唔到。
+1. 撳 Ctrl+Shift+B，再揀 Setup guide。亦可以直接開同一資料夾嘅 Transfer guide.html。
+2. 搬本機書籤同歷史可揀 Find browsers，揀原本嘅瀏覽器同設定檔。
+3. 要搬開啟中嘅分頁、群組、最近關閉、閱讀清單等，請按指南喺原瀏覽器載入
+   Sable Transfer，揀 Review transfer 同 Save file，再返 Sable 揀 Choose file。
+4. 核對類別、數量同 Library 選項後先匯入。Ctrl+B 睇書籤，Ctrl+G → Saved 睇群組，
+   Ctrl+H 搜尋已匯入嘅紀錄。分頁唔會自動全部打開。
+5. 手機用 Library → Import 揀 Sable Transfer JSON。想同步書籤同 Shared tabs，
+   將兩部機連到同一私人網絡，電腦揀 ••• → Sync phone，手機 Library → Scan to sync。
+   核對電腦地址。QR 碼只用一次，兩分鐘後過期。刪除都會同步。
 
-同步時將兩部裝置連到同一個私人網絡。電腦撳 Sync，手機開 Library → Scan to sync。
-確認電腦地址先同步。QR 碼只用一次，兩分鐘後過期。只同步書籤及 Shared tabs。
-刪除都會同步。網址有機會包含私人資料，唔好分享 QR 碼或含敏感資料嘅連結。
+搬移檔同本機資料可能包含私人網址。密碼、Cookie、付款、登入狀態同無痕分頁唔會搬移。
+歷史紀錄、已儲存群組同首頁捷徑唔會經 QR 同步。請妥善保管匯出檔。
 
-Quick reference
----------------
+日常操作
 
-Extract the entire folder and run Sable.exe. Keep WebView2Loader.dll and servo beside it.
-Chromium uses the installed Microsoft Edge WebView2 Runtime.
-If the runtime is missing, see https://developer.microsoft.com/microsoft-edge/webview2/
-Keep this preview away from sensitive accounts, especially in Servo mode.
+• 左邊直排分頁可收窄。左上角 Main 管理群組，Ctrl+S 儲存整組，Saved groups 開副本。
+  重開時還原分頁同目前位置，其他分頁按需要先載入。表格同播放進度未必保留。
+• 搜尋預設 Google。首頁 Search with Google 可以轉搜尋器，Add site 加網站，
+  Edit sites 可以改名、排序同移除。••• 入面撳圖釘自訂頂欄。
+• ••• → Keyboard shortcuts，撳想改嘅功能再按新組合鍵。Esc 取消，Delete 清除。
+  Reset 還原一項，Restore defaults 還原全部。以下按鍵係出廠設定。
+• Auto 預設用 Chromium，只有你指定嘅網站先用 Servo。On 全部用 Chromium，
+  Off 全部用實驗版 Servo。登入、影片、網遊同外掛建議用 Chromium。
+• F10 切換無邊框視窗，F11 切換全螢幕。滑鼠移到頂部中央可退出，或者按 Esc。
+  無邊框模式可拖動頂部網址區同拉闊視窗邊緣。••• 可切換 OLED 同記憶體節省。
+• Play 沿用目前 Chromium 分頁。Browser 返回普通介面。Ctrl+Shift+A 切換 AFK。
+  AFK 降低背景用量，Pause 嘗試暫停，遊戲可能斷線。••• → Isolated Play
+  使用獨立登入環境，轉過去只帶網址。全部由同一個 Sable.exe 開啟。
+• ••• → Music player 播放本機音樂。喇叭調校目前 Chromium 分頁。
+  Boost 可由 100% 提高到 500%，先由低音量逐步增加。受保護或嵌入式播放器未必支援。
+• 鎖匙圖示開 Bitwarden。核對權限再揀 Download and install，喺外掛內登入。
+  如問設為預設可揀 Skip。外掛嘅外部連結要喺彈窗頂部撳一下先開。
+  自動填寫同通行密匙未必支援。拼圖圖示可管理、釘選外掛。
+• Ctrl+Shift+N 開無痕視窗。關閉整個視窗結束工作階段。已下載檔案仍會保留，
+  網站同網絡供應商仍然可以見到網絡活動。
 
-Ctrl+L         Focus the address bar
-Ctrl+T / W     New tab or close the current tab
-Ctrl+Tab       Select the next tab in this group
-Ctrl+G / S     Manage groups or save a copy of this group
-Ctrl+D / B     Toggle the bookmark or open the library
-Ctrl+Shift+M   Choose Auto, Off (Servo) or On (Chromium)
-Ctrl+Shift+O   Toggle OLED appearance
-Ctrl+Shift+S   Start a one-time sync session
-F11            Toggle full screen on a loaded page
-Esc            Leave full screen. Move to the top center for the exit button.
+Android 版
 
-Shortcuts apply while Sable or Chromium has focus. Servo has its own navigation controls.
-Prefer Sable's top tab strip for saved sessions. A Servo tab records its last observed address.
-In ••• choose Unload other tabs to free inactive pages. This may lose unsaved work.
-Local tab and library data lives under %LOCALAPPDATA%\Sable. URLs are stored as plain text.
-Only bookmarks and links explicitly added to Shared tabs are exchanged with Android.
+• 首頁撳搜尋器轉換供應商。Add site 加捷徑，長按可改名、排序同移除。
+• ••• 有全螢幕、音樂播放器、影片音量同加入首頁。放大本機音量視乎手機支援。
+• Android 9 或以上可以用 ••• → 無痕模式。撳結束返回普通分頁。
+  書籤、同步同儲存群組只會喺普通視窗提供。
 
-Sable Play  |  網遊獨立視窗
----------------------------
+English
+-------
 
-開 Sable Play.exe，或者喺 Sable 撳 Play。轉過去只會帶網址，遊戲進度可能要重新載入。
-Play 有獨立嘅 WebView2 資料夾，唔會同步普通瀏覽器嘅登入狀態、外掛同分頁。
-撳右上角 Focus 揀模式。Ctrl+Shift+A 在 Focus 同 AFK 之間切換。
-開啟 Start games in full screen，下次開新遊戲或重開 Play 就會自動全螢幕。
-全螢幕同 AFK 獨立設定。手動切換到 AFK 或 Pause 時會先退出全螢幕。
-Focus 顯示遊戲，保持一般記憶體目標。AFK 隱藏畫面，降低記憶體目標，可選擇靜音。
-Pause 會要求暫停網頁。部分網遊進入背景就會停進度或斷線。
-Auto AFK 預設關閉。撳掣輪流選擇最小化、離開 1 分鐘、離開 5 分鐘或關閉。
-自動 AFK 會喺還原或返回視窗時恢復。手動模式要自己撳 Resume game。
-Play 只開一頁，會阻擋彈出視窗。需要彈出登入嘅網站建議用一般瀏覽器。
+Extract the entire folder. Close older Sable and Play windows before opening Sable.exe.
+Keep WebView2Loader.dll and servo beside it. Chromium uses the Microsoft Edge WebView2 Runtime.
+If the runtime is missing, visit https://developer.microsoft.com/microsoft-edge/webview2/
 
-Browser transfer  |  搬移資料
-------------------------------
+Transfer and sync
 
-只搬書籤可直接選 Chrome 匯出嘅 HTML。亦支援 Chromium Bookmarks 檔或 Google 瀏覽紀錄 JSON。
-如要匯出更多資料，喺原有 Chromium 瀏覽器嘅擴充功能頁開 Developer mode，
-用 Load unpacked 揀解壓後嘅 Sable Transfer 資料夾。撳外掛圖示打開匯出頁。
-揀需要嘅類別，撳 Review transfer，核對數量後 Save file。
-Windows 版用 Ctrl+Shift+B → Choose file 揀檔案。再揀類別並確認匯入。
-開啟中同最近關閉嘅分頁會加到 Ctrl+G → Saved。Ctrl+H 搜尋已匯入嘅瀏覽紀錄。
-Android 版喺 Library → Import → Choose file 揀 Sable Transfer JSON 檔案。
-每條連結嘅 ••• 可加入書籤、共享分頁或將同一資料夾儲存為群組。
-搬移檔案包含私人網址，請小心保管。唔包括密碼、Cookie、付款資料或無痕視窗。
+Open Transfer guide.html or press Ctrl+Shift+B and choose Setup guide. Choose Find browsers
+for local bookmarks and history. For more categories, load Sable Transfer in the old browser,
+review the export, save the JSON and select Choose file in Sable. Review the counts and choose
+which bookmarks to share before importing. Find saved groups under Ctrl+G and history under Ctrl+H.
+Android accepts Sable Transfer JSON in Library → Import. Keep export files private.
+For sync use ••• → Sync phone and Library → Scan to sync on the same trusted Wi-Fi.
+Verify the address. Codes expire after two minutes and work once. Bookmarks, shared links and
+their deletions sync. Saved groups, history, passwords, cookies and payment data stay outside sync.
 
-Open Sable Play.exe directly or choose Play in Sable. Select Focus, AFK or Pause in the top bar.
-Ctrl+Shift+P opens Play from Sable. Ctrl+Shift+A toggles AFK inside Play.
-Choose Start games in full screen to enter full screen when a game opens or is restored.
-On Android select ••• → Full screen. Use the Back gesture or button to return.
-AFK hides rendering and lowers the memory target. Pause requests suspension.
-The game may stop progressing or disconnect in either mode. Automatic AFK is off by default.
+Everyday controls
 
-For the full transfer, load the Sable Transfer folder as an unpacked extension in your old browser.
-Review your selection, save the local JSON and remove the extension when finished.
-In Sable press Ctrl+Shift+B and Choose file. On Android use Library → Import.
-Ctrl+H searches imported history on this PC. Imported open and recent tabs appear in Saved groups.
-Keep transfer files private. Clear removes the local import index. Separate copies saved to groups
-and the synced library remain until you remove them there.
+• The left sidebar lists tabs in the active group. Main manages groups. Ctrl+S saves a snapshot.
+  The selected page loads on restart. Other tabs load when opened. Forms and playback can reset.
+• Choose a search provider under the home search field. Google is the default. Use Add site and
+  Edit sites for shortcuts. The pin beside each tool adds or removes it from the top bar.
+• Choose ••• → Keyboard shortcuts, click a command and press the new keys. Esc cancels,
+  Delete clears and Reset restores a command. Restore defaults resets all bindings.
+• Auto uses Chromium unless you pick Servo for a site. On always uses Chromium. Off uses
+  experimental Servo. Use Chromium for sign-ins, video, extensions and web games.
+• F10 toggles a borderless window. Drag the top-center address area to move it or resize from
+  the edges. F11 toggles full screen. Move to the top center or press Esc to leave either view.
+• Play keeps the current Chromium page. Browser takes you back. Ctrl+Shift+A toggles AFK.
+  Games can pause or disconnect while hidden. Isolated Play opens a separate sign-in profile
+  using the same Sable.exe. Only the link transfers into that window.
+• Music player opens local files. Video volume adjusts eligible Chromium players on this tab.
+  Both start at 100%. Boost allows up to 500%. Start low. Loud sounds can distort.
+• The key opens Bitwarden. Review permissions before selecting Download and install. Sign in
+  directly in the extension. You can skip the default password manager prompt. Autofill and
+  passkeys may be limited. Use the puzzle menu to pin actions or manage extensions.
+  Open external links from the popup header. Load only trusted folders. Keep unpacked
+  extensions in place. Updates are manual.
+• Ctrl+Shift+N opens an Incognito window. Close it to end that session. Downloads remain.
+  Websites and the network can still see traffic. Regular profile URLs are stored locally in
+  plain text under %LOCALAPPDATA%\Sable.
+
+Android
+
+• Tap the search provider on a new tab to change it. Tap Add site or hold a shortcut
+  to edit, move or remove it.
+• Open ••• for Full screen, Music player, Video volume and Add to home. Local audio
+  boost depends on device support.
+• On Android 9 or later, choose ••• → Incognito. Tap End to return to regular tabs.
+  Bookmarks, sync and saved groups are available in regular windows.

@@ -1,55 +1,73 @@
-# Testing Sable 0.1
+# Testing Sable 0.2
 
-These results are from one Windows x64 machine with the installed WebView2 runtime and bundled Servo 0.9.0. The test pages and profiles are separate from ordinary browsing.
+The Windows checks below used Windows x64, the installed WebView2 runtime and Servo 0.9.0. The debug browser tests use new profile directories and a loopback HTTP server. The optional profile check only reads files. Every playback fixture contains silence or generated test data.
+
+## Windows regression matrix
+
+| Area | What passed |
+| --- | --- |
+| Routing | Auto uses Chromium for unconfigured hosts. Exact host overrides, Servo startup fallback and resetting the choice have Rust coverage. A real controller switch verified that the Chromium process group exited, Servo followed a redirect, and the tab returned to Chromium. |
+| Address field | Typing, punctuation, mid-string insertion, selected text, Unicode and a single Enter on a loopback URL passed in the home field and top bar. The packaged executable exposed RichEdit50W with SES_USECTF and the expected caret after each character of `google.com`. |
+| Request ownership | The [local window fixture](../tests/windows.html) opened a blank child from a click, redirected it, exchanged messages in both directions, closed and returned to the original tab. The server received the original POST method and body in a new tab. Both regular and private runs passed. A redirect over 4 KiB was visible in full and omitted from the stored session. |
+| Session integrity | Saved groups, restart, lazy load, delayed suspension and resume passed. Tests cover failed file replacement, missing and damaged settings, an invalid session update, interrupted imports, name collisions and replay of a recovery journal. |
+| Import and sync | The real Chromium extension test read synthetic bookmarks, history and a tab group. The Windows host imported and searched six categories without opening a page. Local browser sources stayed unchanged. TLS tests covered wrong credentials, incomplete frames, cancellation, a missing final acknowledgement and a duplicate-free retry. |
+| Extensions | A local manifest action opened, a content script ran, and disabling it stopped the script. A stale empty inventory could not remove the newer action. Removing the extension succeeded. An optional separate run installed the verified Bitwarden build, reached its empty sign-in form and reopened the popup without replacing the active tab. |
+| Windows controls | Vertical tabs, overflow, shortcut customization and pinning passed. F10 retained resizable window geometry. F11 covered the monitor. Escape, the exit control and maximized-window restoration passed. |
+| Media | The silent local track exercised play, pause, seek and the 100–500% control. A synthetic Chromium player exercised gain and navigation reset. Node tests include protected and cross-origin media. |
+| Incognito | The runtime confirmed an InPrivate controller before navigation. Private actions did not save a library, preferences, import archive or tab session. The test verified removal of the disposable directory on normal exit. |
+
+The default Rust run passed 39 tests. Two opt-in checks run separately, one for an explicitly selected profile and one for the emulator bridge. All eight Node tests passed. Clippy completed with warnings treated as errors. The browser checks use synthetic pages. They establish the behaviors above without testing every site, third-party sign-in provider or extension API.
+
+A separate local integration run used the Flow 0.2.2 TSF service with a private instance of Sable's Rich Edit field. Eight English samples in three insertion contexts passed. The test checked the caret, text at the first Enter and queued submission. A Cangjie selection also committed correctly. The external IME test harness and dictionaries are outside this repository.
 
 ## Memory and lazy restore
 
-The release test starts a fresh profile for each row, waits five seconds, then reads the private working set for Sable and its descendant processes. Each renderer gets the same small HTML page from a loopback server. The server records the distinct numbered pages requested.
+One optimized Windows build used an isolated single-instance name so the test could run alongside an existing browser. All four launches ran separately. The test took a private working set sample five seconds after startup and counted which numbered pages the loopback server received.
 
-| Launch | Saved open pages | Pages requested | Host and child processes | Private working set |
+| Launch | Saved pages | Pages requested | Total processes | Private working set |
 | --- | ---: | ---: | ---: | ---: |
-| Blank native start | 0 | 0 | 1 | 1.9 MiB |
-| Chromium | 12 | 1 | 7 | 80.5 MiB |
-| Servo with Chromium off | 12 | 1 | 2 | 119.6 MiB |
-| Sable Play in Focus | 1 | 1 | 7 | 79.8 MiB |
+| Native blank page | 0 | 0 | 1 | 4.5 MiB |
+| Chromium | 12 | 1 | 7 | 81.4 MiB |
+| Servo with Chromium off | 12 | 1 | 2 | 121.7 MiB |
+| Isolated Play in Focus | 1 | 1 | 7 | 81.6 MiB |
 
-Both 12-tab launches requested only page six, the previously selected page. The Servo run had no WebView2 child processes. Play started from its separate executable and created only the Play profile. In this test Chromium used less private memory than a separate Servo shell. Auto therefore favors reusing Chromium for most URLs.
-
-The four launches ran separately. Keeping both windows open requires additional memory. Private working set excludes shared pages, GPU allocations and Windows Desktop Window Manager (DWM). Runtime version, display size, page content and cache state can change the numbers.
+Both 12-tab launches requested only the previously selected page. The Servo process tree contained no WebView2 child. Isolated Play used its own browser data directory. Private working set excludes shared pages, GPU allocations and Windows Desktop Window Manager (DWM). These measurements do not establish a memory or DWM improvement over another browser. Results depend on runtime version, cache state and page content.
 
 ## Play profiles
 
-The desktop test uses [a local canvas animation](../tests/motion.html). It counts animation callbacks reported by the page title and samples CPU time in the debug host and processes listed by its own WebView2 environment. Each sample included six processes. The first 1.1 seconds after each switch are excluded.
+The debug probe samples six processes while [a local canvas page](../tests/motion.html) reports animation callbacks through its title. The first 1.1 seconds after each change are excluded. CPU times are aggregated across those processes.
 
-| Mode | Sample time | Reported animation callbacks | Aggregate CPU time | CPU time per second |
-| --- | ---: | ---: | ---: | ---: |
-| Focus, run 1 | 5.501 s | 1,972 | 2,234.4 ms | 406 ms |
-| AFK, run 1 | 5.654 s | 0 | 234.4 ms | 41 ms |
-| Focus, run 2 | 5.626 s | 2,028 | 2,046.9 ms | 364 ms |
-| AFK, run 2 | 5.623 s | 0 | 171.9 ms | 31 ms |
+| Mode | Sample | Reported callbacks | CPU time |
+| --- | ---: | ---: | ---: |
+| Focus, run 1 | 5.629 s | 2,030 | 1,750.0 ms |
+| AFK, run 1 | 5.619 s | 0 | 46.9 ms |
+| Focus, run 2 | 5.626 s | 2,030 | 2,734.4 ms |
+| AFK, run 2 | 5.647 s | 0 | 0.0 ms |
 
-The host checks the live WebView2 visibility, mute, memory target and suspension state. AFK was hidden with a low memory target and remained unsuspended. Pause reported suspension. Returning to Focus restored the visible page and animation. The test also checks optional sound in AFK and automatic transitions on minimize and restore.
+A zero CPU reading means the process counters did not advance during the sample. The probe verified that AFK hid the view, selected the low memory target and left it unsuspended. Pause reported actual suspension. Focus restored the running page. Manual AFK and automatic minimize behavior were checked separately. A page driven by `requestAnimationFrame` cannot establish network activity, server-side progress, rendered frame rate or responsiveness of a particular game. Some games pause or disconnect when hidden.
 
-This workload measures a page driven by `requestAnimationFrame`. Callback counts come from periodic title updates. They cannot measure displayed frames, GPU load, DWM activity, input latency or server-side game progress. Background games can still do other work or disconnect.
+## Run the Windows checks
 
-## Reproduce on Windows
-
-Run the two initial builds from the [README](../README.md). Close your regular Sable and Play windows before measuring. Use a separate PowerShell 7 session for each script. Tests write local fixtures, logs and screenshots to ignored folders.
+Use PowerShell 7 from the repository root. Follow the [build instructions](../README.md) first. Tests create fixtures in ignored folders. The desktop script runs the real browser in visible test windows. Leave those windows alone while the probe is running.
 
 ```powershell
 pwsh -NoProfile -File ./scripts/Test.ps1
-node --test tests/transfer.cjs
+node --test tests/transfer.cjs tests/volume.cjs
 pwsh -NoProfile -File ./scripts/TransferTest.ps1
 pwsh -NoProfile -File ./scripts/DesktopTest.ps1
-pwsh -NoProfile -File ./scripts/Measure.ps1
-pwsh -NoProfile -File ./scripts/Android.ps1 -TestBuild
-pwsh -NoProfile -File ./scripts/AndroidTest.ps1
+pwsh -NoProfile -File ./scripts/Build.ps1 -Stage
+pwsh -NoProfile -File ./scripts/PortableTest.ps1 -Stage
+pwsh -NoProfile -File ./scripts/Verify.ps1 -Stage -WindowsOnly
 ```
 
-- The Rust suite passed 14 tests. The separate Android bridge test runs during the emulator test. The four Node tests cover permissions, filtering, categories, duplicates and history pagination.
-- The transfer smoke test uses an isolated headless Brave profile. Set `-Browser` to a compatible Chromium executable if needed. A test manifest grants the collector its optional permissions up front. The test inserts synthetic records and verifies real bookmark, group and history APIs. The shipping extension requests the selected categories interactively.
-- The desktop test opens visible debug windows. It checks toolbar and F11 full screen, the monitor and WebView bounds, Escape, the clickable exit control, maximized restoration, persisted Play preferences and switching to AFK from full screen. It also exercises saved groups, restart, lazy restore, inactive suspension and resume, a local extension content script, disabling and removing that extension, switching off Chromium, Servo address tracking, OLED settings and a six-category import.
-- The emulator test needs Android SDK tools, the emulator and the API 36.1 x86_64 Google Play system image. It creates a dedicated emulator in `target/emu` and uses ports 5582, 5583 and 5057. The test version checks QR decoding, rejection of the wrong TLS fingerprint, bidirectional sync, deletion propagation, saved groups and rollback of a changed import file. It then installs the signed release APK and checks page navigation, full screen, Back, Library, imports, groups and cold restart. The test-only activity is excluded from the release manifest.
-- The Android tests use a rendered QR matrix and the emulator's host gateway. Physical camera scanning and real phone-to-PC Wi-Fi connectivity still need hardware validation. Firewall rules and private network settings can affect pairing.
+- `TransferTest.ps1` uses an isolated headless Brave profile. Its fixture grants the optional permissions needed to test the APIs. The shipping extension asks for the selected categories interactively. Pass `-Browser` to choose another compatible executable.
+- `-Stage` writes the package under `target/packaging`. Omit that flag on the build and packaging tests to use `dist`. `PortableTest.ps1` checks the newly launched process and will stop if an existing Incognito window owns the instance lock.
+- `Verify.ps1 -WindowsOnly` compares every ZIP member with the portable directory and writes a SHA-256 file. The verified archive contained 137 files, one Sable executable and the bundled Servo runtime. The Windows executable is unsigned.
+- `pwsh -NoProfile -File ./scripts/Test.ps1 -ProfilePath 'D:\path\to\profile'` reads a specified Sable profile and reports counts. It cannot launch a renderer, replay the journal or change the session. Avoid sharing private exports in bug reports.
+- `pwsh -NoProfile -File ./scripts/Measure.ps1` uses the installed release path under `dist` and requires regular Sable and Isolated Play to be closed for the measurement. It supplies temporary profile roots and closes only its own launches.
 
-The Windows archive is built from an allowlist. All 137 entries were compared with the built files. The Android APK passed signature verification for v2 and v3. It is signed with a local development key. The Windows executables are unsigned.
+## Optional companion checks
+
+The separate emulator suite exercised QR decoding, rejection of a wrong certificate fingerprint, a two-way transfer, deletion propagation and import rollback. It also verified interleaved group updates, internationalized domains, a user-initiated popup returning to its live parent, private process cleanup, full screen, audio controls, shortcuts and a cold restart of the locally signed APK. Physical camera scanning, real Wi-Fi and device-specific audio effects still need hardware testing.
+
+To reproduce, build both APK variants with `scripts/Android.ps1` and `scripts/Android.ps1 -TestBuild`. Run `scripts/AndroidTest.ps1 -PlayFixture` using the API 36.1 x86_64 Google Play system image. The dedicated emulator uses ports 5582, 5583 and 5057. `scripts/Verify.ps1` without `-WindowsOnly` also checks the v2 and v3 APK signatures and excludes test activities and fixtures.

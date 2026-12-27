@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Opener ready</title>
+<style>
+  body { color-scheme:dark; background:#0e161b; font:20px system-ui }
+  button { position:fixed; inset:0; font:inherit }
+</style>
+<form method="post" action="/receipt" target="_blank">
+  <input type="hidden" name="test" value="hello world">
+  <button type="button">Open a blank window and redirect it</button>
+</form>
+<script>
+const button = document.querySelector('button');
+if (location.pathname === '/opener') {
+  // The host must block unrequested tabs without interfering with a later click.
+  window.open('/unexpected');
+  let child;
+  button.onclick = () => {
+    child = window.open('about:blank');
+    if (!child) document.title = 'Missing child';
+    else child.location.href = '/receiver';
+  };
+  addEventListener('message', e => {
+    if (e.source !== child || e.origin !== location.origin || e.data !== 'ready') return;
+    e.source.postMessage('close', e.origin);
+    button.onclick = null;
+    button.type = 'submit';
+    button.textContent = 'Submit to a new tab';
+    document.title = 'Opener connected';
+  });
+} else if (location.pathname === '/receiver') {
+  document.title = 'Child ready';
+  addEventListener('message', e => {
+    if (e.source === opener && e.origin === location.origin && e.data === 'close') close();
+  });
+  if (opener) opener.postMessage('ready', location.origin);
+  else document.title = 'Missing opener';
+} else if (location.pathname === '/receipt') {
+  document.title = 'POST retained';
+  button.textContent = 'Close receipt';
+  button.onclick = () => close();
+}
+</script>

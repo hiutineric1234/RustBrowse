@@ -46,7 +46,7 @@ fn hex(d: &[u8]) -> String {
     deprecated,
     reason = "ring has no post-quantum groups and is the backend enabled for this target"
 )]
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+pub(crate) fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     rustls::crypto::ring::default_provider().into()
 }
 impl Pair {
@@ -86,7 +86,7 @@ impl Pair {
         let active = Arc::new(Mutex::new(None));
         let current = active.clone();
         let (sender, done) = mpsc::channel();
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("sable-sync".into()).spawn(move || {
             let config = Arc::new(config);
             let closed = || stop.load(Ordering::Acquire) || Instant::now() >= until;
             while !closed() {
@@ -117,7 +117,7 @@ impl Pair {
                 }
             }
             let _ = sender.send(Err("Code expired. Open sync to try again.".into()));
-        });
+        }).map_err(|err| err.to_string())?;
         Ok(Self {
             qr,
             ip: advertised,
@@ -156,6 +156,29 @@ fn write_frame(w: &mut impl Write, buf: &[u8]) -> io::Result<()> {
     w.write_all(buf)?;
     w.flush()
 }
+/// The library can still be in use by an import when a valid frame arrives.
+/// Observe expiry after waiting for its lock, before starting a durable merge.
+fn merge_received(
+    bytes: &[u8],
+    lib: &Shared,
+    closed: impl Fn() -> bool,
+) -> Result<(Vec<u8>, usize), String> {
+    let remote: Data =
+        serde_json::from_slice(bytes).map_err(|_| "Phone sent an invalid library.")?;
+    if closed() {
+        return Err("Sync cancelled or expired.".into());
+    }
+    let mut store = lib.lock().map_err(|_| "Library unavailable")?;
+    if closed() {
+        return Err("Sync cancelled or expired.".into());
+    }
+    let reply = store.merge(&remote)?;
+    Ok((
+        reply,
+        store.data.items.iter().filter(|i| !i.deleted).count(),
+    ))
+}
+
 fn exchange(
     socket: TcpStream,
     config: Arc<ServerConfig>,
@@ -177,19 +200,7 @@ fn exchange(
     // A valid code is single-use, including when the phone disconnects mid-transfer.
     Some((|| -> Result<usize, String> {
         let bytes = read_frame(&mut io).map_err(|e| e.to_string())?;
-        let remote: Data =
-            serde_json::from_slice(&bytes).map_err(|_| "Phone sent an invalid library.")?;
-        if closed() {
-            return Err("Sync cancelled or expired.".into());
-        }
-        let (answer, count) = {
-            let mut store = lib.lock().map_err(|_| "Library unavailable")?;
-            let reply = store.merge(&remote)?;
-            (
-                reply,
-                store.data.items.iter().filter(|i| !i.deleted).count(),
-            )
-        };
+        let (answer, count) = merge_received(&bytes, lib, closed)?;
         write_frame(&mut io, &answer).map_err(|_| "Saved here. Reconnect to finish on phone.")?;
         let mut ack = [0u8; 1];
         if io.read_exact(&mut ack).is_err() || ack[0] != 1 {
@@ -202,30 +213,20 @@ fn exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{net::SocketAddr, path::PathBuf};
-    fn fixture() -> (Shared, PathBuf) {
-        let path = std::env::current_dir()
-            .unwrap()
-            .join("target")
-            .join(format!(
-                "sable-{:x}-{}.json",
-                crate::model::now(),
-                std::process::id()
-            ));
-        let mut library = Library::open(path.clone()).unwrap();
+    use std::{cell::Cell, net::SocketAddr};
+    const PHONE: &[u8] = br#"{"version":1,"items":[{"kind":"tab","title":"Android","url":"https://example.com/","stamp":20,"deleted":false}]}"#;
+    fn fixture() -> (Shared, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(dir.path().join("Library.json")).unwrap();
         library
             .update("bookmark", "https://example.org/", "Desktop", false)
             .unwrap();
-        (Arc::new(Mutex::new(library)), path)
+        (Arc::new(Mutex::new(library)), dir)
     }
-    #[test]
-    fn rejects_unbounded_frame() {
-        assert!(read_frame(&mut [0xffu8; 4].as_slice()).is_err());
+    fn start(lib: &Shared) -> Pair {
+        Pair::open(lib.clone(), Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST).unwrap()
     }
-    #[test]
-    fn sync_tls_roundtrip() {
-        let (lib, path) = fixture();
-        let pair = Pair::open(lib.clone(), Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST).unwrap();
+    fn connect(pair: &Pair, authorized: bool) -> StreamOwned<rustls::ClientConnection, TcpStream> {
         let parts = pair.info.split('|').collect::<Vec<_>>();
         let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), parts[2].parse().unwrap());
         let mut roots = rustls::RootCertStore::empty();
@@ -237,24 +238,28 @@ mod tests {
                 .with_root_certificates(roots)
                 .with_no_client_auth(),
         );
-        let connect = || {
-            let c = rustls::ClientConnection::new(cfg.clone(), Ipv4Addr::LOCALHOST.into()).unwrap();
-            let s = TcpStream::connect(addr).unwrap();
-            s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            StreamOwned::new(c, s)
-        };
-        let mut unauth = connect();
-        unauth.write_all(&[0u8; 32]).unwrap();
-        assert!(unauth.read_exact(&mut [0u8; 1]).is_err());
-        drop(unauth);
-        let mut client = connect();
-        let token = (0..32)
-            .map(|i| u8::from_str_radix(&parts[4][i * 2..i * 2 + 2], 16).unwrap())
-            .collect::<Vec<_>>();
+        let c = rustls::ClientConnection::new(cfg, Ipv4Addr::LOCALHOST.into()).unwrap();
+        let s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+        s.set_write_timeout(Some(Duration::from_secs(4))).unwrap();
+        let mut client = StreamOwned::new(c, s);
+        let mut token = [0; 32];
+        if authorized {
+            for (i, b) in token.iter_mut().enumerate() {
+                *b = u8::from_str_radix(&parts[4][i * 2..i * 2 + 2], 16).unwrap();
+            }
+        }
         client.write_all(&token).unwrap();
-        write_frame(&mut client,br#"{"version":1,"items":[{"kind":"tab","title":"Android","url":"https://example.com/","stamp":20,"deleted":false}]}"#).unwrap();
+        client.flush().unwrap();
+        client
+    }
+    fn send(pair: &Pair) -> (StreamOwned<rustls::ClientConnection, TcpStream>, Data) {
+        let mut client = connect(pair, true);
+        write_frame(&mut client, PHONE).unwrap();
         let d: Data = serde_json::from_slice(&read_frame(&mut client).unwrap()).unwrap();
-        assert_eq!(d.items.len(), 2);
+        (client, d)
+    }
+    fn confirm(pair: Pair, mut client: StreamOwned<rustls::ClientConnection, TcpStream>) {
         client.write_all(&[1]).unwrap();
         client.flush().unwrap();
         assert_eq!(
@@ -264,8 +269,81 @@ mod tests {
                 .unwrap(),
             2
         );
-        assert_eq!(Library::open(path.clone()).unwrap().data, d);
-        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn rejects_invalid_and_incomplete_frames() {
+        for bytes in [&[0xffu8; 4][..], &[0; 4], &[0, 0, 0], &[0, 0, 0, 3, 1, 2]] {
+            assert!(read_frame(&mut &bytes[..]).is_err());
+        }
+        let mut buf = vec![];
+        write_frame(&mut buf, &[5; 32]).unwrap();
+        assert_eq!(read_frame(&mut buf.as_slice()).unwrap(), [5; 32]);
+    }
+    #[test]
+    fn cancelled_while_queued_or_invalid_frame_never_changes_library() {
+        let (lib, dir) = fixture();
+        let old = lib.lock().unwrap().data.clone();
+        let checked = Cell::new(false);
+        assert!(merge_received(PHONE, &lib, || checked.replace(true)).is_err());
+        assert!(checked.get());
+        for invalid in [b"{" as &[u8],br#"{"version":2,"items":[]}"#,br#"{"version":1,"items":[{"kind":"tab","title":"x","url":"file:///","stamp":25,"deleted":false}]}"#] {
+            assert!(merge_received(invalid,&lib,||false).is_err());
+        }
+        assert_eq!(old, lib.lock().unwrap().data);
+        assert_eq!(
+            old,
+            Library::open(dir.path().join("Library.json")).unwrap().data
+        );
+    }
+    #[test]
+    fn closing_panel_interrupts_incomplete_authenticated_frame() {
+        let (lib, _dir) = fixture();
+        let pair = start(&lib);
+        let mut client = connect(&pair, true);
+        client.write_all(&[0, 0, 0, 50, b'{']).unwrap();
+        client.flush().unwrap();
+        drop(pair);
+        let error = client.read_exact(&mut [0]).unwrap_err();
+        assert!(!matches!(
+            error.kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        ));
+        assert_eq!(lib.lock().unwrap().data.items.len(), 1);
+    }
+    #[test]
+    fn unconfirmed_transfer_is_durable_and_retry_is_idempotent() {
+        let (lib, dir) = fixture();
+        let pair = start(&lib);
+        let (client, d) = send(&pair);
+        drop(client);
+        assert!(pair
+            .done
+            .recv_timeout(Duration::from_secs(4))
+            .unwrap()
+            .is_err());
+        assert_eq!(
+            Library::open(dir.path().join("Library.json")).unwrap().data,
+            d
+        );
+        let retry = start(&lib);
+        let (client, again) = send(&retry);
+        assert_eq!(d, again);
+        confirm(retry, client);
+    }
+    #[test]
+    fn sync_tls_roundtrip() {
+        let (lib, dir) = fixture();
+        let pair = start(&lib);
+        let mut unauth = connect(&pair, false);
+        assert!(unauth.read_exact(&mut [0u8; 1]).is_err());
+        drop(unauth);
+        let (client, d) = send(&pair);
+        assert_eq!(d.items.len(), 2);
+        confirm(pair, client);
+        assert_eq!(
+            Library::open(dir.path().join("Library.json")).unwrap().data,
+            d
+        );
     }
 }
 

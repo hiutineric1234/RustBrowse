@@ -1,5 +1,5 @@
-//! The single-page Play window is a separate executable instance with its own
-//! WebView2 data directory. It never changes Windows-wide CPU, GPU or audio settings.
+//! Play can use the current tab or a separate WebView2 data directory via --play.
+//! These controls only affect the game view.
 use crate::model::{self, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -80,25 +80,27 @@ impl Default for Options {
 pub struct Player {
     pub mode: Profile,
     pub options: Options,
+    settings_readable: bool,
     pub automatic: bool,
     pub pending_full: bool,
     pub away: Option<Instant>,
 }
 impl Player {
     pub fn new(base: &Path) -> Self {
-        let options = std::fs::read(base.join("Play.json"))
-            .ok()
-            .and_then(|v| serde_json::from_slice(&v).ok())
-            .unwrap_or_default();
+        let loaded = model::read_options::<Options>(&base.join("Play.json"));
         Self {
             mode: Profile::Focus,
-            options,
+            settings_readable: loaded.is_ok(),
+            options: loaded.unwrap_or_default(),
             automatic: false,
             pending_full: false,
             away: None,
         }
     }
     pub fn save(&self, base: &Path) -> Result<(), String> {
+        if !self.settings_readable {
+            return Err("Play settings could not be read. Original preserved. Changes last for this window.".into());
+        }
         write_atomic(
             &base.join("Play.json"),
             &serde_json::to_vec_pretty(&self.options).unwrap(),
@@ -166,6 +168,18 @@ pub fn launch(url: &str) -> Result<bool, String> {
 mod tests {
     use super::*;
     #[test]
+    fn corrupt_play_preferences_are_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Play.json");
+        let original = Player::new(dir.path());
+        original.save(dir.path()).unwrap();
+        std::fs::write(&path, b"{unfinished").unwrap();
+        let mut p = Player::new(dir.path());
+        p.options.fullscreen_on_start = true;
+        assert!(p.save(dir.path()).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"{unfinished");
+    }
+    #[test]
     fn fullscreen_preference_is_opt_in_and_remembers_other_options() {
         let mut o: Options = serde_json::from_str(r#"{"mute":false,"trigger":"Blur300"}"#).unwrap();
         assert!(!o.fullscreen_on_start);
@@ -183,6 +197,7 @@ mod tests {
             pending_full: false,
             away: None,
             options: Options::default(),
+            settings_readable: true,
         };
         let t = Instant::now();
         assert!(!p.update(false, true, t));
