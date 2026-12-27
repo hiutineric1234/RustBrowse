@@ -19,12 +19,14 @@ The four launches ran separately. Keeping both windows open requires additional 
 
 ## Play profiles
 
-The desktop test uses [a local canvas animation](../tests/motion.html). It counts animation callbacks reported by the page title and samples CPU time in the debug host and processes listed by its own WebView2 environment. Both samples had six processes. The first 1.1 seconds after each switch are excluded.
+The desktop test uses [a local canvas animation](../tests/motion.html). It counts animation callbacks reported by the page title and samples CPU time in the debug host and processes listed by its own WebView2 environment. Each sample included six processes. The first 1.1 seconds after each switch are excluded.
 
 | Mode | Sample time | Reported animation callbacks | Aggregate CPU time | CPU time per second |
 | --- | ---: | ---: | ---: | ---: |
-| Focus | 5.501 s | 1,972 | 2,234.4 ms | 406 ms |
-| AFK | 5.654 s | 0 | 234.4 ms | 41 ms |
+| Focus, run 1 | 5.501 s | 1,972 | 2,234.4 ms | 406 ms |
+| AFK, run 1 | 5.654 s | 0 | 234.4 ms | 41 ms |
+| Focus, run 2 | 5.626 s | 2,028 | 2,046.9 ms | 364 ms |
+| AFK, run 2 | 5.623 s | 0 | 171.9 ms | 31 ms |
 
 The host checks the live WebView2 visibility, mute, memory target and suspension state. AFK was hidden with a low memory target and remained unsuspended. Pause reported suspension. Returning to Focus restored the visible page and animation. The test also checks optional sound in AFK and automatic transitions on minimize and restore.
 

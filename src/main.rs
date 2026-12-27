@@ -118,27 +118,25 @@ fn init() -> Result<(), String> {
     let resume = argv
         .first()
         .and_then(|v| v.strip_prefix("--sable-resume="))
-        .and_then(|s| s.parse::<u32>().ok());
-    #[cfg(not(debug_assertions))]
-    let resume: Option<u32> = None;
+        .and_then(|s| s.parse::<u64>().ok());
     #[cfg(debug_assertions)]
     let test = resume.is_some() || argv.iter().any(|v| v == "--sable-probe");
     #[cfg(not(debug_assertions))]
     let test = false;
-    let base = if test {
-        std::env::current_dir()
-            .unwrap()
-            .join("test-results")
-            .join(format!(
-                "profile-{}",
-                resume.unwrap_or_else(std::process::id)
-            ))
-    } else {
-        PathBuf::from(
+    let user_folder = || -> Result<PathBuf, String> {
+        Ok(PathBuf::from(
             std::env::var_os("LOCALAPPDATA").ok_or("Local application data folder is missing.")?,
         )
-        .join("Sable")
+        .join("Sable"))
     };
+    #[cfg(debug_assertions)]
+    let base = if test {
+        probe::test_folder(resume, play)?
+    } else {
+        user_folder()?
+    };
+    #[cfg(not(debug_assertions))]
+    let base = user_folder()?;
     unsafe {
         let base = if play { base.join("Play") } else { base };
         let class = if test {

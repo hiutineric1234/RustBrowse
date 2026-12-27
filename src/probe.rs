@@ -9,6 +9,39 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+// Windows reuses process IDs. Reserve a fresh folder atomically for every
+// probe, then allow only an explicit restart to use that same profile.
+pub fn test_folder(resume: Option<u64>, play: bool) -> Result<PathBuf, String> {
+    let parent = std::env::current_dir()
+        .map_err(|e| e.to_string())?
+        .join("test-results");
+    fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
+    if let Some(id) = resume {
+        let path = parent.join(format!("profile-{id}"));
+        return path
+            .join("Session.json")
+            .is_file()
+            .then_some(path)
+            .ok_or_else(|| "Missing test session.".into());
+    }
+    loop {
+        let mut key = [0u8; 8];
+        getrandom::fill(&mut key).map_err(|e| e.to_string())?;
+        let id = u64::from_le_bytes(key);
+        let path = parent.join(format!("profile-{id}"));
+        match fs::create_dir(&path) {
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.to_string()),
+            Ok(()) => {
+                if !play {
+                    fs::write(parent.join("test-profile.txt"), id.to_string())
+                        .map_err(|e| e.to_string())?;
+                }
+                return Ok(path);
+            }
+        }
+    }
+}
 // Compare the same host and WebView2 processes over both samples. Suppress
 // the metric if the runtime respawns or a counter cannot be read.
 #[derive(Default)]
@@ -85,9 +118,6 @@ impl Probe {
             assert_eq!(url.path(), "/another");
             url.port().unwrap()
         } else {
-            if app.player.is_none() {
-                fs::write(folder.join("test-pid.txt"), std::process::id().to_string()).unwrap();
-            }
             0
         };
         let svc = TcpListener::bind(("127.0.0.1", port)).unwrap();

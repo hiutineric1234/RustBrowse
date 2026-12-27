@@ -11,11 +11,12 @@ $start=[DateTime]::Now
 & ./target/debug/sable.exe --sable-probe --play | Out-Null
 $playExit=$LASTEXITCODE
 Get-Content test-results/play.log
-if($playExit -ne 0 -or (Get-Content test-results/play.log -Tail 1) -notlike '* PASS'){throw "Play test failed, exit $playExit"}
+if($playExit -ne 0 -or (Get-Item test-results/play.log).LastWriteTime -lt $start -or (Get-Content test-results/play.log -Tail 1) -notlike '* PASS'){throw "Play test failed, exit $playExit"}
 & ./target/debug/sable.exe --sable-probe | Out-Null
 $exit=$LASTEXITCODE
-if($exit -eq 0 -and (Get-Content test-results/desktop.log -Tail 1) -like '* PASS'){
-    $restartId=[UInt32](Get-Content test-results/test-pid.txt -Raw)
+if($exit -eq 0 -and (Get-Item test-results/desktop.log).LastWriteTime -ge $start -and (Get-Content test-results/desktop.log -Tail 1) -like '* PASS'){
+    if ((Get-Item test-results/test-profile.txt).LastWriteTime -lt $start) {throw 'No fresh browser test profile'}
+    $restartId=[UInt64](Get-Content test-results/test-profile.txt -Raw)
     & ./target/debug/sable.exe "--sable-resume=$restartId" | Out-Null
     $exit=$LASTEXITCODE
     if (!(Test-Path test-results/reopen.log) -or (Get-Item test-results/reopen.log).LastWriteTime -lt $start){throw "The reopened window failed to start"}
@@ -29,4 +30,4 @@ foreach($bmp in Get-ChildItem -LiteralPath test-results -Filter '*.bmp' | Where-
     finally { $frame.Dispose() }
 }
 Get-Content test-results/desktop.log
-if ($exit -ne 0 -or (Get-Content test-results/desktop.log -Tail 1) -notlike '* PASS'){throw "Sable UI test failed, exit $($exit)"}
+if ($exit -ne 0 -or (Get-Item test-results/desktop.log).LastWriteTime -lt $start -or (Get-Content test-results/desktop.log -Tail 1) -notlike '* PASS'){throw "Sable UI test failed, exit $($exit)"}
