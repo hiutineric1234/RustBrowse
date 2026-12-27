@@ -4,15 +4,17 @@ Sable is a native Rust browser for Windows. Its start page, vertical tabs and me
 
 Windows 版可以分組、儲存分頁、建立 Spaces 同自由調較最多四格分割畫面。撳 **Play** 會獨立開遊戲，想左邊打機、右邊瀏覽就揀 **Split view → Play on the left**。撳 **••• → Settings** 開獨立設定視窗，可以改搜尋器、外觀、效能、遊戲限制、工具列同快捷鍵。[搬移指南](Transfer%20guide.html) 亦隨 Windows 版附送。
 
-![Sable with vertical tabs, search and editable home shortcuts](docs/windows.png)
+**Windows 0.6.0**　左下角 Space 名兩邊嘅 **‹ ›** 可以直接切換工作區。撳名稱開清單，撳 **+** 新增。頂部放大鏡可以搜尋所有 Space 嘅分頁。按 **Ctrl+Shift+T** 可以重開啱啱關咗嘅分頁或群組。
+
+![Sable with vertical tabs, home shortcuts and a space switcher at bottom left](docs/windows.png)
 
 ## Start on Windows
 
 Extract the complete Windows ZIP and run `Sable.exe`. Keep the DLL, the `servo` directory, the transfer guide and the optional `Sable Transfer` folder together. Chromium uses the installed [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Close older builds normally before opening this version. The regular profile and the separate Play profile keep their existing data.
 
 - **Home** defaults to Google. Choose the search label to switch to DuckDuckGo, Bing or Brave Search. Use **Add site** to make a shortcut. **Edit sites** changes its name, address and order. These choices stay on the device.
-- **•••** groups tools into **Tabs and spaces**, **Play and media**, **View**, **Library and sync** and **Extensions**. Pin a tool from a category or from **Settings → Toolbar**. The puzzle icon opens the extension folder.
-- **••• → Settings** opens a separate window. **General** controls search, engine defaults and home shortcuts. **Appearance** covers OLED and compact tab behavior. **Performance** covers memory saver and unloading. **Data and sync** collects import, local history, pairing and extension management.
+- **Menu** (•••) groups tools into **Tabs and spaces**, **Play and media**, **View**, **Library and sync** and **Extensions**. Pin a tool from a category or from **Settings → Toolbar**. The puzzle icon opens the extension folder.
+- **••• → Settings** opens a separate window. **General** controls search, engine defaults and home shortcuts. [**Appearance**](docs/appearance.png) controls OLED, compact tabs, **Larger browser text** and **Show tool names**. The last two start on, including after an upgrade. They leave page zoom unchanged. Narrow windows keep icons when labels no longer fit. Hover over a button for its name and assigned shortcut. **Performance** covers memory saver and unloading. **Data and sync** collects import, local history, pairing and extension management.
 - **Settings → General → Default browser → Windows** registers the current executable for this user and opens Windows Default apps. Select Sable for HTTP and HTTPS there. Keep the extracted folder in a stable location. Repeat this step after moving it. To remove the registration, first choose another default browser, then run `Sable.exe --unregister-browser` from that folder.
 - **Settings → Shortcuts** lets you click a command and press a new combination. Esc cancels, Delete clears and Reset restores one binding. Conflicts are reported before saving. Buttons work without shortcuts. The keys in this guide are defaults.
 - **OLED** dims inactive controls, uses black backgrounds and requests dark pages. Sites can choose their own colors. The glass effect uses static gradients and highlights. Android uses a fixed dark theme.
@@ -45,7 +47,22 @@ The sidebar shows loose tabs and every group in the current Space. Dragging a ta
 
 Use the sidebar icon or **Ctrl+Shift+E** to collapse the sidebar. Hover over the compact strip to see titles and drag tabs, then move away to hide them. The website keeps its width. **Settings → Appearance → Expand on hover** controls this behavior.
 
-Choose **Personal** at the bottom of the sidebar or press **Ctrl+Shift+J** to manage Spaces. Each Space remembers its tabs and split. All regular Spaces use the same sign-in data and extensions. Removing a Space keeps its tabs and gives conflicting group names a numbered suffix.
+### Switch spaces and find a tab
+
+- **‹** and **›** beside the space name at bottom left switch immediately. The last and first spaces connect. Hover to see the destination. When there is only one space, use **+** to add another. In the compact sidebar the arrows sit below the layers icon. Both directions accept custom keys under **Settings → Shortcuts**.
+- Click the **space name** or **layers icon**, or press **Ctrl+Shift+J**, to open the list. Click a name to return to its last tab and split. **Move tab** sends the selected tab there instead. Regular spaces share sign-ins and extensions. Removing a space keeps its tabs and numbers conflicting group names.
+- Click the **magnifying glass with the tab count** or press **Ctrl+Shift+F**. Search across spaces with any combination of title, address, group and space. For example, `Personal 影片` finds that group in Personal. Searching leaves sleeping tabs asleep and omits URL queries and fragments. Select with **↑** or **↓**, press **Enter** to jump or **Esc** to cancel. Incognito searches only its own window.
+
+<p align="center">
+  <img src="docs/spaces-switcher.png" alt="Switch by space name or move a tab with a separate button" width="357">
+  <img src="docs/search-tabs.png" alt="Search tabs by title, address, group and space" width="450">
+</p>
+
+### Recover a closed tab or group
+
+**Ctrl+Shift+T** or **Menu → Tabs and spaces → Reopen closed tab / group** restores the most recent close. Repeat for older entries. Closing a group counts as one action. Sable returns it to its space with group color, pin order and per-tab engine choices. An unchanged regular split can regain its missing pane.
+
+The undo list lives only in the current regular window and clears on exit. Incognito and the dedicated Play window keep no undo list. Temporary or recognized sign-in links can reopen as blank tabs. A restored address loads a fresh page, so forms and playback may reset. Use **Save group** to keep a copy across restarts.
 
 <p align="center">
   <img src="docs/spaces.png" alt="Moving an existing tab between two spaces" width="387">
@@ -90,7 +107,7 @@ Choose **Split view → Play on the left** to start or dock Play. The left pane 
 
 遊戲保持亮屏預設開啟。撳 **Settings → Play window → Keep screen on** 可以切換。畫面見到遊戲，而且用緊 **Focus**，就算喺右邊分頁打字，左邊遊戲仍可保持亮屏。切換 **AFK**、**Pause**、隱藏或最小化遊戲之後，就會跟返 Windows 原有設定。
 
-Choose **Focus**, **AFK** or **Pause** in the game window. In borderless and full screen, move to the top center to reveal the controls. **Settings → Play window** and the game's own controls share CPU, AFK and display settings. Auto caps the Play process group at 75% when active, 25% in the background and 10% in AFK or Pause. Manual limits are 75%, 50%, 25% and Off. Windows job support is required. Regular tabs and in-tab profiles stay outside this limit.
+Choose [**Focus**, **AFK** or **Pause**](docs/play.png) in the game window. In borderless and full screen, move to the top center to reveal the controls. **Settings → Play window** and the game's own controls share CPU, AFK and display settings. Auto caps the Play process group at 75% when active, 25% in the background and 10% in AFK or Pause. Manual limits are 75%, 50%, 25% and Off. Windows job support is required. Regular tabs and in-tab profiles stay outside this limit.
 
 | Profile | Behavior |
 | --- | --- |
@@ -101,6 +118,20 @@ Choose **Focus**, **AFK** or **Pause** in the game window. In borderless and ful
 **Keep screen on** defaults to On. While a game is visible in **Focus**, Sable asks Windows to prevent idle display timeout and system sleep. The request ends when you minimize or hide the game, enter AFK or Pause, or leave Play. The option is in **Settings → Play window** and the game's profile controls. In-tab profiles keep their own setting. [Windows power requests](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest) leave the power plan unchanged and respect manual sleep.
 
 Use **Ctrl+Shift+A** to toggle AFK. Auto AFK defaults to off. Choose minimization or one or five minutes away from the window. Auto AFK returns to Focus when you come back. Manual AFK stays on until you change it. A game can pause or disconnect when hidden. Running the isolated window alongside the browser costs extra memory because the isolated profile has its own Chromium processes. GPU, DWM, memory and network resources remain shared. The CPU limit cannot guarantee frame rate or responsiveness.
+
+### Check CPU and memory
+
+Open **Menu → Play and media → Game usage**. Inside Play, use **CPU / RAM**, **Usage** or the waveform icon. The panel samples while visible, roughly every two seconds. The first CPU result needs two readings. Pin **Game usage** from the menu to keep it on the toolbar.
+
+| Row | What it measures |
+| --- | --- |
+| Dedicated | The separate Play host and its WebView2 processes, including any game popups |
+| In tab | Renderer processes associated with that game, including its child frames when available |
+| Shared | A renderer also serves other tabs. Its counters include them. Adding shared rows can double count. |
+
+CPU is a percentage of the machine's logical processor capacity. **RAM** is private resident memory. **Commit** marks a fallback that can include paged-out memory. A partial or unavailable reading can occur when a process exits or the installed runtime lacks frame information. Normal tabs are not listed as games.
+
+![A Focus game and an AFK tab in the game usage panel](docs/game-usage.png)
 
 ### AFK timer
 

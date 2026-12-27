@@ -17,6 +17,13 @@ Volume, Playback, "volume", "Video volume", "sound", A::Show(P::Volume), Some(wi
 5. Place persistent preferences in the owned window in [settings.rs](../src/settings.rs) and [ui/preferences.rs](../src/ui/preferences.rs). It has its own input, scrolling and hit targets. For a new page, connect its `Panel` to [ui.rs](../src/ui.rs) or an existing submodule. Use the native popup host for a floating control. Register clickable areas with the same action used by the shortcut.
 6. Exercise the action through the public command path. Include an old preferences file, a disabled context and at least one failure path. Run the [test matrix](TESTING.md).
 
+### Keep controls recognizable at different widths
+
+- [Toolbar layout](../src/ui/toolbar.rs) reserves hit areas first. Measure optional labels with the same canvas font used to paint them. A label should have a short useful name even when the menu has room for a longer description. Keep text settings separate from website zoom.
+- [Hints](../src/hints.rs) uses a single owned Windows tooltip. The [mouse relay](https://learn.microsoft.com/en-us/windows/win32/controls/ttm-relayevent) sends messages only for browser controls. Keep the UTF-16 buffer alive until the tool is removed. Read the active shortcut from the command table and use `adjacent_space` for both the hover destination and the click.
+- Keep space arrows outside the compact rail's hover trigger. A move onto the arrow must leave the click target in place. Use the same row constants for tab placement, scroll limits, drag previews and drop positions.
+- Chromium icons come from the current [WebView2 favicon API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_15). A navigation invalidates the old request. Keep the first usable small icon for that navigation. The GDI+ bitmap owns a live stream until it is disposed. Older runtimes, sleeping pages and Servo can use the letter badge. Avoid issuing separate network requests for icons.
+
 ## Follow a navigation
 
 | Responsibility | Where to start |
@@ -61,6 +68,20 @@ WebView2 callbacks enqueue events on the UI thread. The window dispatcher handle
 - The Play process changes its own parent. Check the other window, executable, process, DPI context and final parent. Post asynchronous notifications. Revalidate the source when a launch succeeds. Reject a stale acknowledgement after a navigation. Detach before the browser closes. If a game is busy, keep the browser open and report why.
 - A visible Focus game owns a single pair of [Windows power requests](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest). The owner releases both when the page hides or the option is disabled. Wait for interactive resume after manual sleep.
 - The Play settings in the browser edit the same file as the separate game. Hold the per-profile lock, reread the latest values, update the requested field, then atomically replace the file. Notify the other window to reload from disk. The inline player keeps its own preferences.
+
+### Search and recover tabs
+
+[Search](../src/state/finder.rs) ranks existing tab IDs across the window. Reading titles and filtered addresses must never start a renderer. Recheck the ID when activating a result, expand its group and use the normal tab selection path. The popup reads the committed field again on Enter so a pending text-change event cannot submit the previous search.
+
+[Undo](../src/state/closed.rs) records user closes as single batches. Each batch has neighboring IDs, group metadata and an optional regular split. Restore with fresh IDs and remap anchors in older batches. Avoid replacing a changed layout or an edited replacement tab. Keep the stack out of session JSON, private windows and dedicated Play. Drop the oldest complete batches above 32 actions or 512 links, retaining the latest group intact.
+
+### Report game usage
+
+[The usage popup](../src/state/usage.rs) uses the existing scheduling loop. Start sampling when visible and clear pending results and the sampling baseline on hide. The separate Play process enumerates its own environment and returns only counters, flags and mode to a verified Sable window. The browser skips its parked source tab.
+
+For in-tab games, map [WebView2 extended process information](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environment13) to [main frame IDs](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_20) by following [frame parents](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2frameinfo2). Mark overlapping renderers as shared. Give an unavailable reading if attribution fails.
+
+[The Windows sampler](../src/player/usage.rs) checks creation times before comparing CPU counters. It deduplicates PIDs per row. Use [private working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) when available. Label the older private commit fallback separately. Keep partial results distinct from a measured zero.
 
 ## Respect the data boundary
 

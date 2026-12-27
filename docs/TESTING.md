@@ -1,4 +1,4 @@
-# Testing Sable 0.5.0 on Windows
+# Testing Sable 0.6.0 on Windows
 
 The Windows checks below used Windows x64, the installed WebView2 runtime and Servo 0.9.0. The debug browser tests use new profile directories and a loopback HTTP server. The optional profile check only reads files. The media fixtures play silence. The timer probe sends the bundled alerts to an in-memory stereo mixer. It checks every sample without sending audio to the speakers.
 
@@ -16,6 +16,10 @@ The Windows checks below used Windows x64, the installed WebView2 runtime and Se
 | Default browser | An isolated application hive accepted and removed both URL associations, preserved a different installation and never changed the user's defaults. A shell message with a local link opened a new tab without replacing the previous page. |
 | Tab dragging | Two existing WebView2 pages joined a group by dropping on its header. Reordering live split participants preserved the controllers. Dragging out, moving a whole group, scrolling at both edges, compact hover, Esc, lost capture and release outside the sidebar passed. A second process restored order, color, collapsed state, active tab and split. |
 | Tabs and Spaces | Right-click grouping, Unicode names, pinning, saved copies, color, tab moves and removing a Space retained existing pages. The hover rail expanded and closed without changing controller bounds. Two tabs on one host used Chromium and Servo independently. They stayed live during a mixed-engine divider drag. |
+| Space switcher | Tested three spaces, both wrap directions, last active tabs and the name picker. With one space the arrows had no click targets. Hovering over a compact arrow registered the correct destination without expanding the rail. The short, narrow browser retained both arrows, the tab button and menu access. |
+| Search and recovery | Searched across spaces by mixed English and Chinese title, group and space. Checked focus, arrow selection, Enter, no matches and Esc. Reopened one tab and a whole group. In a four-pane restart, search selected an existing controller, then undo restored the closed pane with its original bounds. |
+| Legibility | Four local Chromium pages returned their own favicon images. Verified the two independent appearance settings through native clicks and read the saved preferences back. Checked control widths and borderless hit regions with and without labels. |
+| Game usage | Two in-tab profiles produced renderer readings while a normal tab stayed out of the list. Tested AFK, minimizing, reopening, a dedicated Play window, the game on the left and reporting to the other window. Unit tests cover shared renderers, lost processes, counter scaling, PID reuse and message bounds. |
 | Splits | Four visible controllers passed bounds and preview checks. Resizing one column preserved the other. Grid, rotation, swap, balancing, fifth-pane rejection, focus, unloading, F10, removal and closing were exercised. A fresh process restored all four URLs, their chosen tab and divider positions. |
 | Settings | The grouped menu opened an owned settings window. Search, hover behavior, scrolling, pins, conflict detection, reassignment, clearing and resetting a shortcut passed. The separate Play settings survived a cold start and refreshed both ways during a game. |
 | Play and browser | Started a separate borderless game from the toolbar, docked it on the left, resized, changed profiles and CPU limits, popped out and reattached the same game. Verified that the paused source resumed. A second direct docking run also verified that closing the main browser detached Play before destroying the parent. |
@@ -24,9 +28,15 @@ The Windows checks below used Windows x64, the installed WebView2 runtime and Se
 | Media | The silent local track exercised play, pause, seek and the 100–500% control. A synthetic Chromium player exercised gain and navigation reset. Node tests include protected and cross-origin media. |
 | Incognito | The runtime confirmed an InPrivate controller before navigation. Private actions did not save a library, preferences, import archive or tab session. The test verified removal of the disposable directory on normal exit. |
 
-The default Rust run passed 66 tests. Two opt-in checks run separately, one for an explicitly selected profile and one for the emulator bridge. All eight Node tests passed. Clippy completed with warnings treated as errors. The browser checks use synthetic pages. They establish the behaviors above without testing every site, third-party sign-in provider or extension API.
+The default Rust run passed 84 tests. The separate read-only profile check also passed. The emulator bridge is an opt-in companion check and was outside this Windows run. All eight Node tests passed. Clippy completed with warnings treated as errors. The browser checks use synthetic pages. They establish the behaviors above without testing every site, third-party sign-in provider or extension API.
 
 A separate local integration run used the Flow 0.2.2 TSF service with a private instance of Sable's Rich Edit field. Eight English samples in three insertion contexts passed. The test checked the caret, text at the first Enter and queued submission. A Cangjie selection also committed correctly. The external IME test harness and dictionaries are outside this repository.
+
+### Reproduce the new controls
+
+- Run `target/debug/sable.exe --sable-probe --finder-only` for the local search, undo, compact hover and Space button sequence. Inspect `test-results/finder.log` and the screenshots for `spaces-arrows`, `spaces-switcher`, `search-tabs` and `workspace-narrow`. The synthetic pointer test checks the native tooltip registration during dispatch. It does not reposition the desktop cursor.
+- Run `target/debug/sable.exe --sable-probe --usage-only` to check the two in-tab games. Inspect `test-results/usage.log`. The first sample establishes a baseline. A missing frame mapping must never turn into the entire browser's CPU figure.
+- `DesktopTest.ps1` also exercises the isolated Play window, restore after exit, settings, private-window boundaries and the four-pane layout. All fixtures use temporary profiles. Keep hardware benchmarks separate from these functional checks.
 
 ## Tab groups and saved sessions
 
@@ -59,7 +69,7 @@ Run `scripts/DesktopTest.ps1` for the complete Windows checks. For a focused run
 - The split test narrowed Play to 276 logical pixels, adjusted seconds there, widened it again, started the timer and moved input to the browser address field. Play returned to Focus without moving the caret or replacing either page. The in-tab test switched away twice, checked the parked game's memory and audio policy and then returned to the original WebView.
 - Unit tests compare both embedded WAVs with their original file hashes. They check integer gain, the 160 ms silent gaps, duration, repeat count and disabled output. For each clip, the stereo mixer's 48 kHz output at 80% with three plays matches the PCM16 payload produced by the original `HardwareBar.TimerSound.Cue` method byte for byte. The test stops before the physical audio device. Speaker volume and any device processing depend on Windows.
 
-## Release memory and lazy restore
+## Earlier release memory and lazy restore
 
 Each row is a single launch of the published Windows 0.5.0 executable. The checks made the test window visible on an isolated desktop and used separate temporary profiles. Five seconds after the window was ready, the script sampled the private working set of Sable and its child processes. The same loopback page was used in the three web tests. No split was saved in this fixture. Each visible split pane can load another document.
 
@@ -76,14 +86,14 @@ Both 12-tab launches requested only the previously selected page. The Servo proc
 
 The Windows checks queried the actual CPU hard cap and membership of each Play process, including the host. In the mixed run all six belonged to the job and none belonged to the normal browser process set. The hard cap changed from 75% to 25% and back to 75% when focus moved from Play to the address field and back. AFK and Pause produced a 10% cap. Manual settings and Off were verified while a normal page stayed live.
 
-The 0.5.0 probe ran on a separate desktop. The older desktop and the isolated one had different animation rates. Compare Focus and AFK within the same run. Timing and display refresh vary across machines. The debug probe samples six processes while [a local canvas page](../tests/motion.html) reports animation callbacks through its title. The first 1.1 seconds after each change are excluded. CPU times are aggregated across those processes.
+The 0.6.0 and 0.5.0 probes ran on separate isolated desktops. Compare Focus and AFK within the same run. Timing and display refresh vary across machines. The debug probe samples six processes while [a local canvas page](../tests/motion.html) reports animation callbacks through its title. The first 1.1 seconds after each change are excluded. CPU times are aggregated across those processes.
 
 | Mode | Sample | Reported callbacks | CPU time |
 | --- | ---: | ---: | ---: |
+| Focus, 0.6.0 | 5.625 s | 319 | 359.4 ms |
+| AFK, 0.6.0 | 5.618 s | 0 | 62.5 ms |
 | Focus, 0.5.0 | 5.564 s | 311 | 609.4 ms |
 | AFK, 0.5.0 | 5.630 s | 0 | 15.6 ms |
-| Focus, earlier desktop | 5.629 s | 2,030 | 1,750.0 ms |
-| AFK, earlier desktop | 5.619 s | 0 | 46.9 ms |
 
 A zero CPU reading means the process counters did not advance during the sample. The probe verified that AFK hid the view, selected the low memory target and left it unsuspended. Pause reported actual suspension. Focus restored the running page. Manual AFK and automatic minimize behavior were checked separately. A page driven by `requestAnimationFrame` cannot establish network activity, server-side progress, rendered frame rate or responsiveness of a particular game. Some games pause or disconnect when hidden.
 
