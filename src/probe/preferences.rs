@@ -35,6 +35,12 @@ impl Probe {
         }
     }
     pub(super) fn settings_probe(&mut self, a: &App) {
+        use player::{TimerCommand as C, Tone};
+        let timer = a
+            .settings
+            .as_ref()
+            .map(|w| w.play.timer)
+            .unwrap_or_default();
         let showing = |section: S| {
             a.settings.as_ref().is_some_and(|w| {
                 w.section == section
@@ -108,6 +114,50 @@ impl Probe {
             }
             416 if showing(S::Play) => {
                 self.snap_settings(a, "settings-play");
+                if self.click_setting(a, Action::Timer(C::Open)) {
+                    self.advance(419, "Open timer defaults");
+                }
+            }
+            419 if showing(S::AfkTimer) => {
+                self.snap_settings(a, "settings-timer");
+                if self.click_setting(a, Action::Timer(C::Tone(Tone::Glass))) {
+                    self.advance(420, "Select Glass");
+                }
+            }
+            420 if timer.alarm.tone == Tone::Glass => {
+                if self.click_setting(a, Action::Timer(C::Volume(-5))) {
+                    self.advance(421, "Reduce the alert gain");
+                }
+            }
+            421 if timer.alarm.level == 75 => {
+                if self.click_setting(a, Action::Timer(C::Repeats)) {
+                    self.advance(422, "Change repeats");
+                }
+            }
+            422 if timer.alarm.plays == 1 => {
+                if self.click_setting(a, Action::Timer(C::Preset(1800))) {
+                    self.advance(423, "Set a 30-minute default");
+                }
+            }
+            423 if timer.seconds == 1800 => {
+                if self.click_setting(a, Action::Timer(C::Save)) {
+                    self.advance(424, "Save the draft without starting AFK");
+                }
+            }
+            424 if showing(S::Play) => {
+                let game = player::Player::new(&a.base.join("Play"));
+                if game.options.timer != timer
+                    || timer.alarm.tone != Tone::Glass
+                    || timer.alarm.level != 75
+                    || timer.seconds != 1800
+                    || timer.alarm.plays != 1
+                    || game.countdown.is_some()
+                    || a.player.is_some()
+                    || player::Player::new(&a.base).options.timer != player::Timer::default()
+                {
+                    self.end(a, "FAIL incorrect saved timer defaults");
+                    return;
+                }
                 if self.click_setting(a, Action::AfkTrigger) {
                     self.advance(417, "Choose automatic AFK on minimize");
                 }

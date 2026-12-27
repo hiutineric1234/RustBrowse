@@ -9,6 +9,7 @@ pub enum Section {
     Appearance,
     Performance,
     Play,
+    AfkTimer,
     Toolbar,
     Shortcuts,
     Data,
@@ -30,6 +31,7 @@ impl Section {
             Self::Appearance => ("Appearance", "moon"),
             Self::Performance => ("Performance", "leaf"),
             Self::Play => ("Play window", "game"),
+            Self::AfkTimer => ("AFK timer", "timer"),
             Self::Toolbar => ("Toolbar", "pin"),
             Self::Shortcuts => ("Shortcuts", "keyboard"),
             Self::Data => ("Data and sync", "sync"),
@@ -267,6 +269,18 @@ impl App {
         };
         w.message = None;
         let binding = w.section == Section::Shortcuts;
+        if w.section == Section::AfkTimer
+            && !matches!(
+                a,
+                Action::Timer(
+                    player::TimerCommand::Preview
+                        | player::TimerCommand::Preset(_)
+                        | player::TimerCommand::Step(..)
+                )
+            )
+        {
+            self.timer_voice.stop_preview();
+        }
         match a {
             Action::Configure(section) => {
                 w.navigate(section);
@@ -283,6 +297,36 @@ impl App {
                         self.notify_options_changed();
                     }
                     Err(e) => w.message = Some(e),
+                }
+            }
+            Action::Timer(player::TimerCommand::Open) if w.section == Section::Play => {
+                w.refresh_play(&self.base);
+                w.navigate(Section::AfkTimer);
+            }
+            Action::Timer(command) if w.section == Section::AfkTimer => {
+                use player::TimerCommand as C;
+                match command {
+                    C::Preview => {
+                        if let Err(e) = self.timer_voice.preview(w.play.timer.alarm, self.game.test)
+                        {
+                            w.message = Some(e.into());
+                        }
+                    }
+                    C::Save if w.play.timer.seconds != 0 => {
+                        let base = self.base.join("Play");
+                        let mut game = player::Player::new(&base);
+                        match game.change_options(&base, |o| o.timer = w.play.timer) {
+                            Ok(()) => {
+                                w.play = game.options;
+                                w.navigate(Section::Play);
+                                w.message =
+                                    Some("Timer defaults saved. Start a timer in Play.".into());
+                                self.notify_options_changed();
+                            }
+                            Err(e) => w.message = Some(e),
+                        }
+                    }
+                    _ => w.play.timer.edit(command),
                 }
             }
             Action::ExitPanel => return,

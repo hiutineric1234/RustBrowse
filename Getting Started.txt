@@ -52,6 +52,12 @@ Sable 0.4  |  Windows x64
   Settings → Play window 可改 CPU 上限、Auto AFK、靜音同全螢幕。Auto 會為獨立遊戲
   設前景 75%、背景 25%、AFK 同 Pause 10% 嘅 CPU 上限，亦可手動揀 75%、50%、
   25% 或 Off。顯示卡同記憶體仍然共用。AFK 或 Pause 期間遊戲可能會斷線。
+• 想計時掛機，喺遊戲視窗撳 Focus → AFK timer。無邊框、全螢幕或左邊遊戲格可直接
+  撳秒錶圖示。揀 5、15、30 分鐘或 1 小時，亦可用 + / − 自訂時、分、秒。
+  撳 Start AFK 即刻開始，到鐘會自動恢復 Focus 同播放提示音。縮細嘅視窗會保持縮細。
+  Resume now 提早恢復，Stay AFK 只取消倒數，Edit timer → Restart timer 重新計時。
+  Settings → Play window → AFK timer 可改預設時間、試聽 Wood 或 Glass、調音量、
+  揀響 1 至 3 次或 Off。提示音同遊戲靜音分開。關閉遊戲會取消倒數。
 • ••• → Play and media → Music player 播放本機音樂。喇叭調校目前 Chromium 分頁。
   Boost 可由 100% 提高到 500%，先由低音量逐步增加。受保護或嵌入式播放器未必支援。
 • 鎖匙圖示開 Bitwarden。核對權限再揀 Download and install，喺外掛內登入。
@@ -123,6 +129,14 @@ Everyday controls
   Auto caps the Play process group at 75% foreground, 25% background and 10% in AFK or
   Pause. Manual choices are 75%, 50%, 25% and Off. GPU and memory stay shared. A hidden
   or paused game can disconnect. Ctrl+Shift+A toggles AFK.
+• Choose Focus → AFK timer in Play or use the stopwatch on the top strip or in a split.
+  Choose 5m, 15m, 30m or 1h, or use + / − for hours, minutes and seconds. Start AFK
+  hides the game immediately. When time runs out, Focus resumes and the alert plays.
+  Minimized windows stay minimized. Resume now ends AFK early. Stay AFK cancels the
+  countdown only. Edit timer → Restart timer starts a fresh countdown.
+  Settings → Play window → AFK timer saves the duration, Wood or Glass, alert volume
+  and 1–3 plays. Preview plays the cue. Off disables it. Mute in AFK affects only the
+  game. Closing the game cancels its timer.
 • ••• → Play and media → Music player opens local files. Video volume adjusts eligible Chromium players on this tab.
   Both start at 100%. Boost allows up to 500%. Start low. Loud sounds can distort.
 • The key opens Bitwarden. Review permissions before selecting Download and install. Sign in

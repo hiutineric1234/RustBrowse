@@ -35,6 +35,9 @@ if ($lastGame -notmatch '^Closing the test browser while game (\d+) is docked$' 
 & ./target/debug/sable.exe --sable-probe --features-only | Out-Null
 if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/features.log).LastWriteTime -lt $start -or (Get-Content test-results/features.log -Tail 1) -notlike '* PASS'){Get-Content test-results/features.log; throw 'Local transfer, inline Play or audio test failed'}
 Get-Content test-results/features.log
+& ./target/debug/sable.exe --sable-probe --play --timer-only | Out-Null
+if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/timer.log).LastWriteTime -lt $start -or (Get-Content test-results/timer.log -Tail 1) -notlike '* PASS'){Get-Content test-results/timer.log; throw 'AFK timer test failed'}
+Get-Content test-results/timer.log
 & ./target/debug/sable.exe --sable-probe --play | Out-Null
 $playExit=$LASTEXITCODE
 Get-Content test-results/play.log

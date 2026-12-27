@@ -1,6 +1,6 @@
-# Testing Sable 0.4 on Windows
+# Testing Sable 0.4.1 on Windows
 
-The Windows checks below used Windows x64, the installed WebView2 runtime and Servo 0.9.0. The debug browser tests use new profile directories and a loopback HTTP server. The optional profile check only reads files. Every playback fixture contains silence or generated test data.
+The Windows checks below used Windows x64, the installed WebView2 runtime and Servo 0.9.0. The debug browser tests use new profile directories and a loopback HTTP server. The optional profile check only reads files. The media fixtures play silence. The timer probe sends the bundled alerts to an in-memory stereo mixer. It checks every sample without sending audio to the speakers.
 
 ## Windows regression matrix
 
@@ -18,12 +18,21 @@ The Windows checks below used Windows x64, the installed WebView2 runtime and Se
 | Splits | Four visible controllers passed bounds and preview checks. Resizing one column preserved the other. Grid, rotation, swap, balancing, fifth-pane rejection, focus, unloading, F10, removal and closing were exercised. A fresh process restored all four URLs, their chosen tab and divider positions. |
 | Settings | The grouped menu opened an owned settings window. Search, hover behavior, scrolling, pins, conflict detection, reassignment, clearing and resetting a shortcut passed. The separate Play settings survived a cold start and refreshed both ways during a game. |
 | Play and browser | Started a separate borderless game from the toolbar, docked it on the left, resized, changed profiles and CPU limits, popped out and reattached the same game. Verified that the paused source resumed. A second direct docking run also verified that closing the main browser detached Play before destroying the parent. |
+| AFK timer | Started a timed AFK session with native controls, checked the low memory target and mute, then verified the same page animated again after a single alert event. Covered cancellation, F10, F11, silent mode, minimizing with Auto AFK, in-tab parking, narrow split controls and input focus in the adjacent browser. |
 | Media | The silent local track exercised play, pause, seek and the 100–500% control. A synthetic Chromium player exercised gain and navigation reset. Node tests include protected and cross-origin media. |
 | Incognito | The runtime confirmed an InPrivate controller before navigation. Private actions did not save a library, preferences, import archive or tab session. The test verified removal of the disposable directory on normal exit. |
 
-The default Rust run passed 49 tests. Two opt-in checks run separately, one for an explicitly selected profile and one for the emulator bridge. All eight Node tests passed. Clippy completed with warnings treated as errors. The browser checks use synthetic pages. They establish the behaviors above without testing every site, third-party sign-in provider or extension API.
+The default Rust run passed 57 tests. Two opt-in checks run separately, one for an explicitly selected profile and one for the emulator bridge. All eight Node tests passed. Clippy completed with warnings treated as errors. The browser checks use synthetic pages. They establish the behaviors above without testing every site, third-party sign-in provider or extension API.
 
 A separate local integration run used the Flow 0.2.2 TSF service with a private instance of Sable's Rich Edit field. Eight English samples in three insertion contexts passed. The test checked the caret, text at the first Enter and queued submission. A Cangjie selection also committed correctly. The external IME test harness and dictionaries are outside this repository.
+
+## AFK timer checks
+
+Run `scripts/DesktopTest.ps1` for the complete Windows checks. For a focused run with the debug executable and WebView2 loader ready, use `target/debug/sable.exe --sable-probe --play --timer-only`. It opens an isolated profile and a loopback animation. The run writes `test-results/timer.log`.
+
+- The four-second timer lowered the isolated process group's CPU cap to 10%. The normal foreground cap returned to 75% at the deadline. In a separate run the window stayed minimized at expiry and the background cap returned to 25%. The automatic minimize rule stayed disarmed until the next return.
+- The split test narrowed Play to 276 logical pixels, adjusted seconds there, widened it again, started the timer and moved input to the browser address field. Play returned to Focus without moving the caret or replacing either page. The in-tab test switched away twice, checked the parked game's memory and audio policy and then returned to the original WebView.
+- Unit tests compare both embedded WAVs with their original file hashes. They check integer gain, the 160 ms silent gaps, duration, repeat count and disabled output. For each clip, the stereo mixer's 48 kHz output at 80% with three plays matches the PCM16 payload produced by the original `HardwareBar.TimerSound.Cue` method byte for byte. The test stops before the physical audio device. Speaker volume and any device processing depend on Windows.
 
 ## Earlier memory and lazy restore baseline
 

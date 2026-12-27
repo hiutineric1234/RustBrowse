@@ -22,6 +22,9 @@ struct Status {
     paused: bool,
     afk: bool,
     options: bool,
+    timer_editor: Option<u32>,
+    timer_running: bool,
+    cues: usize,
     bounds: [i32; 4],
     size: [i32; 2],
     hits: Vec<Option<(i32, i32)>>,
@@ -52,6 +55,10 @@ pub fn sample(a: &App, phase: u32) {
         Action::Show(Panel::Profiles),
         Action::GameCpu,
         Action::PopOut,
+        Action::Timer(player::TimerCommand::Open),
+        Action::Timer(player::TimerCommand::Preset(0)),
+        Action::Timer(player::TimerCommand::Step(player::Part::Seconds, 1)),
+        Action::Timer(player::TimerCommand::Save),
     ];
     let hits = buttons
         .iter()
@@ -90,6 +97,12 @@ pub fn sample(a: &App, phase: u32) {
         paused: page.check_profile(false, true, true, true),
         afk: page.check_profile(false, true, true, false),
         options: a.panel == Panel::Profiles,
+        timer_editor: match a.panel {
+            Panel::AfkTimer(draft) => Some(draft.seconds),
+            _ => None,
+        },
+        timer_running: player.countdown.is_some(),
+        cues: a.timer_voice.rendered,
         bounds: [b.left, b.top, b.right, b.bottom],
         size: [r.right, r.bottom],
         hits,
@@ -99,6 +112,26 @@ pub fn sample(a: &App, phase: u32) {
         let _ = page.test_preview(
             &Path::new("test-results").join(format!("play-{}.png", std::process::id())),
         );
+    }
+    if phase == 364 && m.timer_editor.is_some() {
+        unsafe {
+            capture(a.hwnd, Path::new("test-results/dock-timer.bmp"));
+        }
+    }
+    if phase == 373 && m.timer_editor.is_some() {
+        unsafe {
+            capture(a.hwnd, Path::new("test-results/dock-timer-small.bmp"));
+        }
+    }
+    if phase == 370 && m.timer_running {
+        unsafe {
+            capture(a.hwnd, Path::new("test-results/dock-countdown.bmp"));
+        }
+    }
+    if phase == 371 && m.running && a.timer_badge_until.is_some() {
+        unsafe {
+            capture(a.hwnd, Path::new("test-results/dock-timer-done.bmp"));
+        }
     }
     if phase == 343 && m.options {
         unsafe {
@@ -352,6 +385,62 @@ impl Probe {
                 );
             }
             342 if status.job == Some(75) && normal() && status.running => {
+                self.click_game(a, &status, 6, 364, "Open AFK timer on the left side");
+            }
+            364 if status.timer_editor.is_some() && normal() => {
+                self.normal = game_area().unwrap();
+                Self::drag_bar(a, 1, -a.w);
+                self.advance(373, "Shrink the timer to minimum pane width");
+            }
+            373 if status.timer_editor.is_some()
+                && normal()
+                && aligned()
+                && status.size[0] < self.normal.right - self.normal.left =>
+            {
+                self.click_game(a, &status, 7, 365, "Clear duration in the narrow game pane");
+            }
+            365..=368 if status.timer_editor == Some(self.phase - 365) && normal() => {
+                self.click_game(a, &status, 8, self.phase + 1, "Set the seconds field");
+            }
+            369 if status.timer_editor == Some(4) && normal() => {
+                let delta =
+                    (self.normal.right - self.normal.left - status.size[0]) as f32 / a.scale;
+                Self::drag_bar(a, 1, delta.round() as i32);
+                self.advance(374, "Restore width without losing the draft");
+            }
+            374 if status.timer_editor == Some(4)
+                && aligned()
+                && normal()
+                && (status.size[0] - (self.normal.right - self.normal.left)).abs() < 3 =>
+            {
+                self.click_game(a, &status, 9, 370, "Start timed AFK in the split");
+            }
+            370 if status.afk && status.timer_running && status.job == Some(10) && normal() => {
+                event(Action::Focus);
+                self.advance(371, "Focus the browser address while waiting for the game");
+            }
+            371 if status.running
+                && status.dock
+                && !status.timer_running
+                && status.cues == 1
+                && aligned()
+                && normal()
+                && status.job == Some(25)
+                && status.ticket == self.baseline =>
+            {
+                if unsafe { GetFocus() } != a.edit {
+                    self.end(a, "FAIL docked timer stole input focus");
+                    return;
+                }
+                self.click_game(
+                    a,
+                    &status,
+                    0,
+                    372,
+                    "Docked timer finished without stealing input. Focus the game",
+                );
+            }
+            372 if status.job == Some(75) && normal() && status.running && status.cues == 1 => {
                 self.click_game(
                     a,
                     &status,

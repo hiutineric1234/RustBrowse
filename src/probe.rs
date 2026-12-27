@@ -14,6 +14,7 @@ mod panes;
 mod popups;
 mod preferences;
 mod spaces;
+mod timer;
 mod window_modes;
 // Windows reuses process IDs. Reserve a fresh folder atomically for every
 // probe, then allow only an explicit restart to use that same profile.
@@ -120,11 +121,14 @@ impl Probe {
         let windows = std::env::args().any(|arg| arg == "--windows-only");
         let panes = std::env::args().any(|arg| arg == "--panes-only");
         let game = std::env::args().any(|arg| arg == "--game-only");
+        let timer = std::env::args().any(|arg| arg == "--timer-only");
         let features = std::env::args().any(|arg| arg == "--features-only");
         let log = File::create(folder.join(if ext_test {
             "extension-test.log"
         } else if app.private {
             "incognito.log"
+        } else if timer {
+            "timer.log"
         } else if game {
             "game.log"
         } else if panes {
@@ -197,6 +201,8 @@ impl Probe {
                 201
             } else if app.private {
                 90
+            } else if timer {
+                500
             } else if game {
                 330
             } else if resume && panes {
@@ -442,6 +448,7 @@ impl Probe {
             260..=289 => self.space_probe(a),
             290..=329 => self.pane_probe(a),
             330..=399 => self.game_probe(a),
+            500..=529 => self.timer_probe(a),
             400..=414 | 416..=426 => self.settings_probe(a),
             201 => {
                 event(Action::Go(self.server.clone()));
@@ -705,7 +712,56 @@ impl Probe {
                     return;
                 }
                 event(Action::Select(1));
-                event(Action::SetProfile(Profile::Focus));
+                self.advance(530, "Return to the parked AFK game");
+            }
+            530 if a.resting() && a.current().ticket == self.ticket => {
+                use player::TimerCommand as C;
+                event(Action::Timer(C::Open));
+                event(Action::Timer(C::Preset(4)));
+                event(Action::Timer(C::Save));
+                self.advance(531, "Start an in-tab timer");
+            }
+            531 if a.player.as_ref().is_some_and(|p| p.countdown.is_some())
+                && profile(false, true, true, false) =>
+            {
+                event(Action::Play);
+                self.advance(532, "Browse while the timer runs");
+            }
+            532 if a.player.is_none() && a.sel == 0 && a.tabs[1].parked_timer.is_some() => {
+                event(Action::Select(1));
+                self.advance(533, "Return to confirm the same countdown is still active");
+            }
+            533 if a.player.as_ref().is_some_and(|p| p.countdown.is_some())
+                && a.current().ticket == self.ticket =>
+            {
+                event(Action::Play);
+                self.advance(534, "Park the game again and wait for expiration");
+            }
+            534 if a.player.is_none() && a.sel == 0 && a.tabs[1].parked == Some(Profile::Focus) => {
+                if a.tabs[1].parked_timer.is_some()
+                    || !profile(true, false, false, false)
+                    || !a.tabs[1]
+                        .page
+                        .as_ref()
+                        .is_some_and(|p| p.check_profile(false, false, false, false))
+                    || a.timer_voice.rendered != 1
+                {
+                    self.end(
+                        a,
+                        "FAIL in-tab timer failed to restore audio and memory policy",
+                    );
+                    return;
+                }
+                event(Action::Select(1));
+                self.advance(
+                    535,
+                    "Parked timer restored Focus without selecting the game",
+                );
+            }
+            535 if a.player.as_ref().is_some_and(|p| p.mode == Profile::Focus)
+                && a.current().ticket == self.ticket
+                && profile(true, false, false, false) =>
+            {
                 event(Action::Play);
                 self.advance(85, "Resume and return without navigating");
             }

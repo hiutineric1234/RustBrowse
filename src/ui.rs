@@ -7,6 +7,7 @@ mod organizer;
 mod panes;
 mod preferences;
 mod rail;
+mod timer;
 use crate::player::Profile;
 use crate::{
     model::{host, Engine, Mode},
@@ -90,7 +91,10 @@ impl App {
             },
         );
     }
-    pub fn paint(&mut self, dc: HDC) {
+    pub fn paint(&mut self, dc: HDC, damage: RECT) {
+        if self.paint_clock_tick(dc, damage) {
+            return;
+        }
         self.hits.clear();
         if self.minimized {
             return;
@@ -155,8 +159,20 @@ impl App {
                 self.panel.clone()
             };
             match shown {
+                Panel::AfkTimer(draft) => {
+                    let area = bx(0, self.header(), self.w, self.h - self.header());
+                    self.timer_ui(&mut p, area, draft, false);
+                }
+                Panel::Page if self.resting() => {
+                    if let Some(timer) = self.player.as_ref().and_then(|p| p.countdown) {
+                        self.countdown_ui(&mut p, timer);
+                    } else if self.game.docked() {
+                        self.dock_body(&mut p);
+                    } else {
+                        self.rest_ui(&mut p);
+                    }
+                }
                 _ if self.game.docked() => self.dock_body(&mut p),
-                Panel::Page if self.resting() => self.rest_ui(&mut p),
                 Panel::Page if self.home() => self.home_ui(&mut p),
                 Panel::Profiles => self.profile_ui(&mut p),
                 Panel::Page => self.wait_ui(&mut p),
@@ -1427,10 +1443,11 @@ impl App {
             self.fg(),
             false,
         );
+        self.timer_button(p, bx(x + w - 306, y + 2, 138, 39));
         if self.fullscreen.is_some() {
             self.btn(
                 p,
-                bx(x + w - 175, y + 2, 175, 39),
+                bx(x + w - 159, y + 2, 159, 39),
                 "Back to game",
                 Action::ExitPanel,
                 2,
@@ -1438,7 +1455,7 @@ impl App {
         } else if self.current().live() && !self.resting() {
             self.btn(
                 p,
-                bx(x + w - 175, y + 2, 175, 39),
+                bx(x + w - 159, y + 2, 159, 39),
                 "Full screen",
                 Action::Full,
                 2,
@@ -1610,7 +1627,7 @@ impl App {
         );
         self.btn(
             p,
-            bx(self.w / 2 - 161, y + 206, 150, 45),
+            bx(self.w / 2 - 239, y + 206, 158, 45),
             if self.isolated {
                 "Profiles"
             } else {
@@ -1623,9 +1640,10 @@ impl App {
             },
             0,
         );
+        self.timer_button(p, bx(self.w / 2 - 70, y + 206, 140, 45));
         self.btn(
             p,
-            bx(self.w / 2 + 2, y + 206, 159, 45),
+            bx(self.w / 2 + 81, y + 206, 158, 45),
             "Resume game",
             Action::SetProfile(Profile::Focus),
             1,

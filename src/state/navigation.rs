@@ -40,6 +40,7 @@ impl Tab {
             error: None,
             hidden: None,
             parked: None,
+            parked_timer: None,
             held_for_game: false,
             volume: Default::default(),
             boost_id: 0,
@@ -81,6 +82,7 @@ impl Tab {
         self.loading = false;
         self.hidden = None;
         self.parked = None;
+        self.parked_timer = None;
         self.held_for_game = false;
         self.error = None;
     }
@@ -277,6 +279,7 @@ impl App {
         self.top_edit = false;
         if std::mem::take(&mut self.tabs[i].held_for_game) {
             self.tabs[i].parked = None;
+            self.tabs[i].parked_timer = None;
             if let Some(page) = self.tabs[i].page.as_mut() {
                 page.resume();
                 let _ = page.mute(false);
@@ -284,6 +287,7 @@ impl App {
         } else if let Some(mode) = self.tabs[i].parked.take() {
             let mut player = Player::new(&self.base);
             player.manual(mode);
+            player.countdown = self.tabs[i].parked_timer.take();
             self.player = Some(player);
         }
         self.set_panel(Panel::Page);

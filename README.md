@@ -78,7 +78,20 @@ Choose **Focus**, **AFK** or **Pause** in the game window. In borderless and ful
 | AFK | Hidden page, low memory target and optional mute. Sable does not explicitly suspend the page. |
 | Pause | Hidden and muted. Requests WebView2 suspension of scripts and animation. |
 
-Use **Ctrl+Shift+A** to toggle AFK. Auto AFK defaults to off. Choose minimization or one or five minutes away from the window. Only automatic AFK switches return to Focus automatically. A game can pause or disconnect when hidden. Running the isolated window alongside the browser costs extra memory because the isolated profile has its own Chromium processes. GPU, DWM, memory and network resources remain shared. The CPU limit cannot guarantee frame rate or responsiveness.
+Use **Ctrl+Shift+A** to toggle AFK. Auto AFK defaults to off. Choose minimization or one or five minutes away from the window. Auto AFK returns to Focus when you come back. Manual AFK stays on until you change it. A game can pause or disconnect when hidden. Running the isolated window alongside the browser costs extra memory because the isolated profile has its own Chromium processes. GPU, DWM, memory and network resources remain shared. The CPU limit cannot guarantee frame rate or responsiveness.
+
+### AFK timer
+
+Move to the top center in borderless or full screen and click the **stopwatch**. A docked game has the same icon. In a framed window, choose **Focus → AFK timer**. Choose **5m**, **15m**, **30m**, **1h** or use the hours, minutes and seconds controls for any duration from one second to 99:59:59.
+
+![AFK timer with separate hours, minutes, seconds, volume and repeat controls](docs/afk-timer.png)
+
+- **Start AFK** hides the game immediately. When the countdown ends, Play resumes **Focus** in the same page and plays the selected alert. A minimized window stays minimized. If you are using another tab or the other side of a split, your selection and keyboard focus stay there.
+- **Resume now** ends AFK early. **Stay AFK** cancels the countdown and keeps the page hidden. **Edit timer → Restart timer** replaces the countdown. Closing the editor with **Keep timer** leaves its original deadline in place.
+- **Settings → Play window → AFK timer** saves defaults for standalone and docked Play without starting a countdown. The in-tab version remembers its own choices. Starting a timer also saves that selection for next time. A running timer keeps its own duration and sound until you restart it. Closing the game cancels it.
+- The two alerts come from Window Toolbar. **Wood** defaults to 80% with three plays. Choose **Glass** or **Off**, adjust the volume and click **Repeat** for one, two or three plays. **Preview** and **Stop** let you check the sound. **Mute in AFK** only affects the game. The alert uses the current Windows output and respects its volume and mute state.
+
+遊戲視窗撳 **Focus → AFK timer**，或者喺頂部控制列撳秒錶。揀好時間後撳 **Start AFK**，即刻進入 AFK，到鐘自動恢復 Focus 同響提示音。**Resume now** 提早恢復，**Stay AFK** 取消倒數後繼續掛機。
 
 ## Private browsing
 

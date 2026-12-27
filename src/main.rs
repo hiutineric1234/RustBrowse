@@ -483,7 +483,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             DATA.with(|d| {
                 if let Ok(mut state) = d.try_borrow_mut() {
                     if let Some(a) = state.as_mut() {
-                        a.paint(dc);
+                        a.paint(dc, ps.rcPaint);
                     }
                 }
             });

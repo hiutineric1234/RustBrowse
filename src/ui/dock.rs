@@ -10,12 +10,18 @@ impl App {
         let mode = player.mode;
         let w = self.w;
         p.band(bx(0, 0, w + 1, self.header()), 0x211e32, 0x0b131a);
+        let done = self.timer_badge_until.is_some();
         if w >= 375 {
-            p.icon("game", 23, 21, 0xcbbdff);
-            p.text(bx(40, 3, 43, 35), "Play", 14, true, 0xe4deff, false);
+            if done {
+                p.icon("timer", 20, 21, MINT);
+                p.text(bx(35, 3, 48, 35), "Done", 14, true, MINT, false);
+            } else {
+                p.icon("game", 23, 21, 0xcbbdff);
+                p.text(bx(40, 3, 43, 35), "Play", 14, true, 0xe4deff, false);
+            }
         }
         let start = if w >= 375 { 84 } else { 4 };
-        let step = ((w - start - 73) / 3).clamp(38, 87);
+        let step = ((w - start - 108) / 3).clamp(36, 87);
         for (i, profile) in [Profile::Focus, Profile::Afk, Profile::Pause]
             .into_iter()
             .enumerate()
@@ -28,6 +34,21 @@ impl App {
                 Action::SetProfile(profile),
                 if mode == profile { 2 } else { 0 },
             );
+        }
+        let timer = matches!(self.panel, Panel::AfkTimer(_));
+        self.icon_button(
+            p,
+            bx(w - 104, 4, 31, 33),
+            if timer { "close" } else { "timer" },
+            if timer {
+                Action::ExitPanel
+            } else {
+                Action::Timer(crate::player::TimerCommand::Open)
+            },
+            timer,
+        );
+        if done {
+            p.circle((w - 78) as f32, 10., 3., MINT);
         }
         let settings = self.panel == Panel::Profiles;
         self.icon_button(
@@ -130,17 +151,12 @@ impl App {
                 );
             }
             if h > 276 {
+                self.timer_button(p, bx(w / 2 - 67, start + 2 * rh + 17, 134, 36));
+            }
+            if h > 340 {
                 p.text(
-                    bx(6, start + 2 * rh + 18, w - 12, 25),
+                    bx(6, start + 2 * rh + 59, w - 12, 25),
                     "CPU limits apply only to Play.",
-                    12,
-                    false,
-                    SOFT,
-                    true,
-                );
-                p.text(
-                    bx(6, start + 2 * rh + 43, w - 12, 25),
-                    "Pop out for more options.",
                     12,
                     false,
                     SOFT,

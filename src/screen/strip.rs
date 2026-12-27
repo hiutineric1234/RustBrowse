@@ -7,6 +7,7 @@ use crate::{paint::Area, player::Profile};
 pub(super) enum Button {
     Drag,
     Mode(Profile),
+    Timer,
     Settings,
     Full,
     Exit,
@@ -16,6 +17,7 @@ impl Button {
         match self {
             Self::Drag => None,
             Self::Mode(mode) => Some(Action::SetProfile(mode)),
+            Self::Timer => Some(Action::Timer(crate::player::TimerCommand::Open)),
             Self::Settings => Some(Action::Show(Panel::Profiles)),
             Self::Full => Some(Action::Full),
             Self::Exit => Some(Action::ExitPanel),
@@ -44,14 +46,15 @@ impl Strip {
         use Button::*;
         if self.mode.is_some() {
             let mut items = vec![
-                (bx(222, 7, 78, 34), Mode(Profile::Focus)),
-                (bx(303, 7, 67, 34), Mode(Profile::Afk)),
-                (bx(373, 7, 73, 34), Mode(Profile::Pause)),
+                (bx(186, 7, 78, 34), Mode(Profile::Focus)),
+                (bx(267, 7, 67, 34), Mode(Profile::Afk)),
+                (bx(337, 7, 73, 34), Mode(Profile::Pause)),
+                (bx(415, 7, 36, 34), Timer),
                 (bx(454, 7, 36, 34), Settings),
                 (bx(535, 7, 105, 34), Exit),
             ];
             if borderless {
-                items.push((bx(0, 0, 218, HEIGHT), Drag));
+                items.push((bx(0, 0, 182, HEIGHT), Drag));
                 items.push((bx(493, 7, 36, 34), Full));
             }
             items
@@ -83,8 +86,8 @@ impl Strip {
         p.band(bx(0, 0, w + 2, HEIGHT + 1), 0x213032, 0x0c1318);
         if game {
             p.icon("game", 25, 24, 0xd0c6ff);
-            p.text(bx(46, 0, 166, HEIGHT), &text, 13, false, 0xd7e1df, false);
-            p.fill(bx(215, 11, 1, 26), 0x364649);
+            p.text(bx(46, 0, 130, HEIGHT), &text, 13, false, 0xd7e1df, false);
+            p.fill(bx(179, 11, 1, 26), 0x364649);
         } else {
             p.logo(24, 24, 9, 0x152125, 0x9fe6c7);
             p.text(bx(45, 0, 218, HEIGHT), &text, 13, false, 0xd1dfdc, false);
@@ -120,12 +123,14 @@ impl Strip {
                         true,
                     );
                 }
-                Button::Settings | Button::Full => {
+                Button::Timer | Button::Settings | Button::Full => {
                     if hot {
                         p.glass(r, 10, 0x30454e);
                     }
                     p.icon(
-                        if button == Button::Full {
+                        if button == Button::Timer {
+                            "timer"
+                        } else if button == Button::Full {
                             "full"
                         } else {
                             "more"

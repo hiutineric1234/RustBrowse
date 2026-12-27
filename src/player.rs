@@ -1,13 +1,17 @@
 //! Play can use the current tab or a separate WebView2 data directory via --play.
 //! These controls only affect the game view.
+mod alarm;
 mod budget;
+mod timer;
 use crate::model::{self, write_atomic};
+pub use alarm::{Alarm, Tone, Voice};
 pub use budget::{Budget, GameJob};
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
+pub use timer::{Command as TimerCommand, Countdown, Part, Timer};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
 pub enum Profile {
@@ -65,6 +69,7 @@ pub struct Options {
     pub mute: bool,
     pub trigger: Trigger,
     pub cpu: Budget,
+    pub timer: Timer,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -73,9 +78,26 @@ impl Default for Options {
             mute: true,
             trigger: Trigger::Manual,
             cpu: Budget::Auto,
+            timer: Timer::default(),
         }
     }
 }
+impl Options {
+    fn normalized(self) -> Self {
+        Self {
+            timer: self.timer.normalized(),
+            ..self
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Transition {
+    Stable,
+    Automatic,
+    Elapsed(Alarm),
+}
+
 pub struct Player {
     pub mode: Profile,
     pub options: Options,
@@ -83,6 +105,8 @@ pub struct Player {
     pub automatic: bool,
     pub pending_full: bool,
     pub away: Option<Instant>,
+    pub countdown: Option<Countdown>,
+    wait_for_return: bool,
 }
 impl Player {
     pub fn new(base: &Path) -> Self {
@@ -90,15 +114,18 @@ impl Player {
         Self {
             mode: Profile::Focus,
             settings_readable: loaded.is_ok(),
-            options: loaded.unwrap_or_default(),
+            options: loaded.unwrap_or_default().normalized(),
             automatic: false,
             pending_full: false,
             away: None,
+            countdown: None,
+            wait_for_return: false,
         }
     }
     pub fn reload_options(&mut self, base: &Path) -> Result<(), String> {
-        self.options = model::read_options(&base.join("Play.json"))
-            .map_err(|_| "Play settings could not be read. Original preserved.".to_string())?;
+        self.options = model::read_options::<Options>(&base.join("Play.json"))
+            .map_err(|_| "Play settings could not be read. Original preserved.".to_string())?
+            .normalized();
         self.settings_readable = true;
         Ok(())
     }
@@ -141,9 +168,31 @@ impl Player {
         self.mode = next;
         self.automatic = false;
         self.away = None;
+        self.countdown = None;
+        self.wait_for_return = false;
     }
-    pub fn update(&mut self, active: bool, minimized: bool, now: Instant) -> bool {
-        if active && !minimized {
+
+    pub fn start_timer(&mut self, settings: Timer, now: Instant) {
+        self.manual(Profile::Afk);
+        self.countdown = Some(Countdown::new(settings, now));
+    }
+
+    pub fn update(&mut self, active: bool, minimized: bool, now: Instant) -> Transition {
+        let present = active && !minimized;
+        if let Some(timer) = self.countdown {
+            if !timer.due(now) {
+                return Transition::Stable;
+            }
+            self.manual(Profile::Focus);
+            // A minimize/away rule must not immediately undo the deadline.
+            self.wait_for_return = !present;
+            return Transition::Elapsed(timer.settings.alarm);
+        }
+        if self.wait_for_return && !present {
+            return Transition::Stable;
+        }
+        self.wait_for_return = false;
+        if present {
             self.away = None;
         } else {
             self.away.get_or_insert(now);
@@ -159,14 +208,14 @@ impl Player {
         if self.mode == Profile::Focus && auto {
             self.mode = Profile::Afk;
             self.automatic = true;
-            return true;
+            return Transition::Automatic;
         }
         if self.automatic && !auto {
             self.mode = Profile::Focus;
             self.automatic = false;
-            return true;
+            return Transition::Automatic;
         }
-        false
+        Transition::Stable
     }
     pub fn needs_clock(&self) -> bool {
         self.mode == Profile::Focus && self.away.is_some() && self.options.trigger.delay().is_some()
@@ -224,35 +273,163 @@ mod tests {
         assert!(!o.mute);
     }
     #[test]
+    fn timed_afk_is_independent_of_minimize_and_away_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        for trigger in [
+            Trigger::Manual,
+            Trigger::Minimize,
+            Trigger::Blur60,
+            Trigger::Blur300,
+        ] {
+            let mut p = Player::new(dir.path());
+            p.options.trigger = trigger;
+            let start = Instant::now();
+            let end = start + Duration::from_secs(600);
+            let alarm = Alarm::default();
+            p.start_timer(
+                Timer {
+                    seconds: 600,
+                    alarm,
+                },
+                start,
+            );
+            assert_eq!(p.mode, Profile::Afk);
+            assert!(p.muted());
+            assert!(!p.automatic);
+            assert_eq!(p.update(false, true, start), Transition::Stable);
+            assert_eq!(
+                p.update(true, false, end - Duration::from_nanos(1)),
+                Transition::Stable
+            );
+            assert_eq!(p.mode, Profile::Afk);
+            assert_eq!(p.update(false, true, end), Transition::Elapsed(alarm));
+            assert_eq!(p.mode, Profile::Focus);
+            assert!(!p.muted());
+            assert!(p.countdown.is_none());
+            let later = end + Duration::from_secs(1000);
+            assert_eq!(p.update(false, true, later), Transition::Stable);
+            assert!(!p.needs_clock());
+            assert_eq!(p.update(true, false, later), Transition::Stable);
+            p.update(false, true, later);
+            p.update(false, true, later + Duration::from_secs(300));
+            assert_eq!(p.automatic, trigger != Trigger::Manual);
+        }
+    }
+
+    #[test]
+    fn manual_switches_cancel_silently_and_restart_replaces_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Player::new(dir.path());
+        let start = Instant::now();
+        let settings = Timer {
+            seconds: 5,
+            ..Timer::default()
+        };
+        for mode in [Profile::Focus, Profile::Pause, Profile::Afk] {
+            p.start_timer(settings, start);
+            p.manual(mode);
+            assert!(p.countdown.is_none());
+            assert_eq!(
+                p.update(true, false, start + Duration::from_secs(10)),
+                Transition::Stable
+            );
+            assert_eq!(p.mode, mode);
+        }
+        p.start_timer(settings, start);
+        p.start_timer(settings, start + Duration::from_secs(3));
+        assert_eq!(
+            p.update(true, false, start + Duration::from_secs(6)),
+            Transition::Stable
+        );
+        assert_eq!(
+            p.update(true, false, start + Duration::from_secs(60)),
+            Transition::Elapsed(settings.alarm)
+        );
+        assert_eq!(
+            p.update(true, false, start + Duration::from_secs(61)),
+            Transition::Stable
+        );
+    }
+
+    #[test]
+    fn old_preferences_and_concurrent_edits_do_not_rearm_or_change_a_live_timer() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::write(
+            base.join("Play.json"),
+            br#"{"mute":false,"trigger":"Blur300"}"#,
+        )
+        .unwrap();
+        let mut game = Player::new(base);
+        let mut editor = Player::new(base);
+        assert_eq!(game.options.timer, Timer::default());
+        let start = Instant::now();
+        let settings = Timer {
+            seconds: 11,
+            ..Timer::default()
+        };
+        game.start_timer(settings, start);
+        editor
+            .change_options(base, |o| {
+                o.timer.seconds = 20;
+                o.timer.alarm.tone = Tone::Off;
+            })
+            .unwrap();
+        game.reload_options(base).unwrap();
+        assert_eq!(game.options.trigger, Trigger::Blur300);
+        assert!(!game.muted());
+        assert_eq!(game.options.timer.seconds, 20);
+        assert_eq!(
+            game.update(true, false, start + Duration::from_secs(11)),
+            Transition::Elapsed(settings.alarm)
+        );
+        let fresh = Player::new(base);
+        assert_eq!(fresh.options.timer.alarm.tone, Tone::Off);
+        assert!(fresh.countdown.is_none());
+        assert_eq!(fresh.mode, Profile::Focus);
+    }
+
+    #[test]
     fn auto_afk_only_resumes_an_automatic_transition() {
         let mut p = Player {
             mode: Profile::Focus,
             automatic: false,
             pending_full: false,
             away: None,
+            countdown: None,
+            wait_for_return: false,
             options: Options::default(),
             settings_readable: true,
         };
         let t = Instant::now();
-        assert!(!p.update(false, true, t));
+        assert_eq!(p.update(false, true, t), Transition::Stable);
         p.options.trigger = Trigger::Blur60;
-        assert!(!p.update(false, false, t + Duration::from_secs(59)));
-        assert!(p.update(false, false, t + Duration::from_secs(60)));
+        assert_eq!(
+            p.update(false, false, t + Duration::from_secs(59)),
+            Transition::Stable
+        );
+        assert_eq!(
+            p.update(false, false, t + Duration::from_secs(60)),
+            Transition::Automatic
+        );
         assert_eq!(p.mode, Profile::Afk);
         assert!(p.muted());
-        assert!(p.update(true, false, t + Duration::from_secs(62)));
+        assert_eq!(
+            p.update(true, false, t + Duration::from_secs(62)),
+            Transition::Automatic
+        );
         assert_eq!(p.mode, Profile::Focus);
         p.manual(Profile::Pause);
-        assert!(!p.update(true, false, t));
+        assert_eq!(p.update(true, false, t), Transition::Stable);
         assert!(p.muted());
         p.manual(Profile::Afk);
         p.options.mute = false;
-        assert!(!p.update(true, false, t));
+        assert_eq!(p.update(true, false, t), Transition::Stable);
         assert!(!p.muted());
         p.options.trigger = Trigger::Minimize;
         p.manual(Profile::Focus);
-        assert!(p.update(false, true, t));
-        assert!(p.update(false, false, t));
+        assert_eq!(p.update(false, true, t), Transition::Automatic);
+        assert_eq!(p.update(false, false, t), Transition::Automatic);
         assert!(!p.needs_clock());
     }
 }

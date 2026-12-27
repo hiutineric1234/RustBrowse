@@ -34,7 +34,8 @@ impl App {
             let r = bx(11, 76 + index as i32 * 45, rail - 22, 39);
             let hot = self.target(r, Action::Configure(section));
             let active = section == win.section
-                || section == Section::Shortcuts && win.section == Section::Reset;
+                || section == Section::Shortcuts && win.section == Section::Reset
+                || section == Section::Play && win.section == Section::AfkTimer;
             if active || hot {
                 p.glass(r, 10, if active { TINT } else { HOT });
             }
@@ -69,6 +70,9 @@ impl App {
         );
         match win.section {
             Section::Toolbar | Section::Shortcuts => self.preferences_list(&mut p, win, r),
+            Section::AfkTimer => {
+                self.timer_ui(&mut p, bx(r.x, 57, r.w, h - 67), win.play.timer, true);
+            }
             Section::Reset => {
                 p.text(
                     bx(r.x, 81, width, 44),
@@ -246,6 +250,9 @@ impl App {
             ],
             _ => vec![],
         };
+        if win.section == Section::Play {
+            self.timer_button(p, bx(x + w - 139, 17, 139, 36));
+        }
         if win.section == Section::Play && r.h >= 475 {
             p.text(
                 bx(x, 419, w, 35),

@@ -337,6 +337,7 @@ impl Screen {
         let button = match action {
             Action::ExitPanel => Button::Exit,
             Action::Show(Panel::Profiles) => Button::Settings,
+            Action::Timer(crate::player::TimerCommand::Open) => Button::Timer,
             Action::SetProfile(p) => Button::Mode(p),
             Action::Full => Button::Full,
             _ => return None,

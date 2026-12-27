@@ -37,6 +37,7 @@ pub enum Panel {
     SiteName(Option<usize>, HomeSite),
     RemoveSite(usize),
     Profiles,
+    AfkTimer(player::Timer),
     Music,
     Volume,
     ReloadForPlay,
@@ -87,6 +88,7 @@ pub enum Action {
     PlayLeft,
     PopOut,
     AfkKey,
+    Timer(player::TimerCommand),
     SetProfile(Profile),
     AfkSound,
     AfkTrigger,
@@ -254,6 +256,7 @@ pub struct Tab {
     pub error: Option<String>,
     pub hidden: Option<Instant>,
     pub parked: Option<Profile>,
+    pub parked_timer: Option<player::Countdown>,
     pub held_for_game: bool,
     pub volume: music::Volume,
     boost_id: u64,
@@ -279,6 +282,9 @@ pub struct App {
     pub game: game::Bridge,
     pub private: bool,
     pub music: music::Music,
+    pub timer_voice: player::Voice,
+    timer_display: Option<u32>,
+    pub timer_badge_until: Option<Instant>,
     pub prefs: Prefs,
     settings_readable: bool,
     pub library: Shared,
@@ -404,6 +410,9 @@ impl App {
             },
             private,
             music: Default::default(),
+            timer_voice: Default::default(),
+            timer_display: None,
+            timer_badge_until: None,
             archive: Default::default(),
             library: Arc::new(Mutex::new(library)),
             pairing: None,
@@ -688,9 +697,7 @@ impl App {
                 self.w = (r.right as f32 / self.scale).round() as i32;
                 self.h = (r.bottom as f32 / self.scale).round() as i32;
             }
-            if let Some(player) = self.player.as_mut() {
-                player.update(self.active, self.minimized, Instant::now());
-            }
+            self.update_playback(Instant::now());
             self.apply_game_budget();
             self.trim_splits();
             let split = self.split_plan();
@@ -799,8 +806,11 @@ impl App {
                             failed_pause = true;
                         }
                     } else if let Some(mode) = t.parked {
-                        if mode == Profile::Afk {
+                        if mode != Profile::Pause {
                             p.resume();
+                        }
+                        if mode == Profile::Focus && !p.mute(false) {
+                            failed_mute = true;
                         }
                         p.position(bounds, false, mode == Profile::Afk);
                         if mode == Profile::Pause
@@ -855,6 +865,9 @@ impl App {
         edit::colors(self.edit, self.prefs.oled);
     }
     pub(crate) fn set_panel(&mut self, p: Panel) {
+        if matches!(self.panel, Panel::AfkTimer(_)) {
+            self.timer_voice.stop_preview();
+        }
         if p != Panel::Vault {
             self.extension_selected = None;
             self.vault = None;
@@ -882,7 +895,7 @@ impl App {
         }
         if self.fullscreen.is_some()
             && p != Panel::Page
-            && !(self.player.is_some() && p == Panel::Profiles)
+            && !(self.player.is_some() && matches!(p, Panel::Profiles | Panel::AfkTimer(_)))
         {
             self.set_full(false);
         }
@@ -1138,6 +1151,7 @@ impl App {
                 | Action::Show(Panel::Music | Panel::Volume)
                 | Action::Sound(_)
                 | Action::AfkKey
+                | Action::Timer(_)
                 | Action::SetProfile(_)
                 | Action::AfkSound
                 | Action::AfkTrigger
@@ -1199,6 +1213,7 @@ impl App {
                 }
             }
             Action::SetProfile(profile) => self.set_profile(profile),
+            Action::Timer(command) => self.timer_command(command),
             Action::AfkSound | Action::AfkTrigger | Action::AutoFull | Action::GameCpu => {
                 if a == Action::GameCpu && self.game_job.is_none() {
                     self.notice("Windows CPU control is unavailable for this window.");
@@ -1552,7 +1567,7 @@ impl App {
             }
             Action::ExitPanel => {
                 let preserve = self.panel.floating() && edit::modified(self.edit);
-                if self.panel != Panel::Profiles {
+                if !matches!(self.panel, Panel::Profiles | Panel::AfkTimer(_)) {
                     self.set_full(false);
                 }
                 self.set_panel(Panel::Page);
@@ -1717,10 +1732,17 @@ impl App {
             self.toast = None;
             self.refresh();
         }
-        let mut relayout = self
-            .player
-            .as_mut()
-            .is_some_and(|p| p.update(self.active, self.minimized, now));
+        if self.timer_badge_until.is_some_and(|end| now >= end) {
+            self.timer_badge_until = None;
+            self.refresh();
+        }
+        if self.timer_voice.collect() {
+            if let Some(w) = &self.settings {
+                w.refresh();
+            }
+            self.refresh();
+        }
+        let mut relayout = self.update_playback(now);
         let mut retry = Vec::new();
         let opener = self.current().opener;
         let visible_split = if self.splitting() {
@@ -1800,6 +1822,16 @@ impl App {
         if let Some(ms) = self.game.poll_delay() {
             want(ms);
         }
+        let now = Instant::now();
+        if let Some(timer) = self.player.as_ref().and_then(|p| p.countdown) {
+            want(timer.wake_ms(now, !self.minimized && self.panel == Panel::Page));
+        }
+        if let Some(end) = self.timer_badge_until {
+            want(end.saturating_duration_since(now).as_millis().max(1) as u32);
+        }
+        if self.timer_voice.active() {
+            want(250);
+        }
         if self.player.as_ref().is_some_and(|p| p.needs_clock()) {
             want(1000);
         }
@@ -1825,6 +1857,9 @@ impl App {
             want(1000);
         }
         for (i, t) in self.tabs.iter().enumerate() {
+            if let Some(timer) = t.parked_timer {
+                want(timer.wake_ms(now, false));
+            }
             if let Some(s) = &t.servo {
                 want(if s.attached() { 2500 } else { 60 });
             }
@@ -1864,39 +1899,40 @@ impl App {
                     | Event::Failed(_)
                     | Event::Exited(_)
             );
-        let persist =
-            (self.player.is_some() && !self.isolated && matches!(&event, Event::Action(_)))
-                || matches!(
-                    &event,
-                    Event::WindowClosed(_)
-                        | Event::Restore
-                        | Event::SplitChanged
-                        | Event::Action(
-                            Action::Play
-                                | Action::New
-                                | Action::Organize(_)
-                                | Action::Split(_)
-                                | Action::NewGroup
-                                | Action::Close(_)
-                                | Action::CloseCurrent
-                                | Action::Select(_)
-                                | Action::Cycle(_)
-                                | Action::OpenGroup(_)
-                                | Action::OpenExtensionLink(_)
-                                | Action::SaveGroup
-                                | Action::MoveGroup(_)
-                                | Action::Go(_)
-                                | Action::Home
-                                | Action::Apply
-                                | Action::Focus
-                                | Action::PlaceEdit(_)
-                                | Action::Submit
-                                | Action::TabEngine(_)
-                                | Action::TryEngine
-                                | Action::Mode(_)
-                                | Action::Reload
-                        )
-                );
+        let persist = (self.player.is_some()
+            && !self.isolated
+            && matches!(&event, Event::Action(a) if !matches!(a, Action::Timer(_))))
+            || matches!(
+                &event,
+                Event::WindowClosed(_)
+                    | Event::Restore
+                    | Event::SplitChanged
+                    | Event::Action(
+                        Action::Play
+                            | Action::New
+                            | Action::Organize(_)
+                            | Action::Split(_)
+                            | Action::NewGroup
+                            | Action::Close(_)
+                            | Action::CloseCurrent
+                            | Action::Select(_)
+                            | Action::Cycle(_)
+                            | Action::OpenGroup(_)
+                            | Action::OpenExtensionLink(_)
+                            | Action::SaveGroup
+                            | Action::MoveGroup(_)
+                            | Action::Go(_)
+                            | Action::Home
+                            | Action::Apply
+                            | Action::Focus
+                            | Action::PlaceEdit(_)
+                            | Action::Submit
+                            | Action::TabEngine(_)
+                            | Action::TryEngine
+                            | Action::Mode(_)
+                            | Action::Reload
+                    )
+            );
         match event {
             #[cfg(debug_assertions)]
             Event::GameSample(phase) if self.game.test && self.isolated && self.probe.is_none() => {
