@@ -18,12 +18,16 @@ impl Panel {
                 | Self::Confirm(_)
         )
     }
+    pub fn tool_menu(&self) -> bool {
+        matches!(self, Self::Tools | Self::Category(_) | Self::Addons)
+    }
     pub fn floating(&self) -> bool {
         self.engine_menu()
             || self.organizer()
             || matches!(
                 self,
-                Self::Settings
+                Self::Tools
+                    | Self::Category(_)
                     | Self::Addons
                     | Self::Music
                     | Self::Volume
@@ -382,7 +386,7 @@ impl App {
             Panel::Music => (468, 364),
             Panel::Volume => (456, 292),
             Panel::Vault => (414, 678),
-            Panel::Settings | Panel::Addons => (364, self.menu_height()),
+            _ if self.panel.tool_menu() => (364, self.menu_height()),
             _ => (628, 336),
         };
         let h = h.min(self.h - top - 11);

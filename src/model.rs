@@ -272,6 +272,7 @@ pub struct Prefs {
     pub bitwarden_id: Option<String>,
     pub search: Search,
     pub compact_tabs: bool,
+    pub hover_tabs: bool,
     pub sites: Vec<HomeSite>,
     #[serde(deserialize_with = "crate::commands::read_pins")]
     pub pinned: Vec<crate::tools::Tool>,
@@ -290,6 +291,7 @@ impl Default for Prefs {
             bitwarden_id: None,
             search: Search::default(),
             compact_tabs: false,
+            hover_tabs: true,
             pinned: crate::tools::Tool::defaults(),
             keys: Default::default(),
             extension_actions: Default::default(),

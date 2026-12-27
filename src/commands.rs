@@ -6,11 +6,15 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
     Main,
+    Tabs,
+    Playback,
+    Library,
+    View,
+    Settings,
     Extensions,
-    Both,
     Shortcut,
 }
 
@@ -43,34 +47,39 @@ macro_rules! commands {
 commands! {
     // Tool, menu, preference ID, label, icon, handler and optional default shortcut.
     Incognito, Main, "private", "New Incognito window", "private", A::Incognito, Some(with_shift(0x4e));
-    Music, Main, "music", "Music player", "music", A::Show(P::Music), Some(with_shift(0x55));
-    Volume, Main, "volume", "Video volume", "sound", A::Show(P::Volume), Some(with_shift(0x59));
-    Bitwarden, Both, "bitwarden", "Bitwarden", "key", A::Bitwarden, Some(with_shift(0x58));
+    TabsMenu, Main, "tabs-menu", "Tabs and spaces", "spaces", A::Show(P::Category(Menu::Tabs)), None;
+    PlaybackMenu, Main, "playback-menu", "Play and media", "game", A::Show(P::Category(Menu::Playback)), None;
+    ViewMenu, Main, "view-menu", "View", "window", A::Show(P::Category(Menu::View)), None;
+    LibraryMenu, Main, "library-menu", "Library and sync", "library", A::Show(P::Category(Menu::Library)), None;
+    Preferences, Main, "settings", "Settings", "settings", A::Configure(crate::settings::Section::General), None;
+    Music, Playback, "music", "Music player", "music", A::Show(P::Music), Some(with_shift(0x55));
+    Volume, Playback, "volume", "Video volume", "sound", A::Show(P::Volume), Some(with_shift(0x59));
+    Bitwarden, Extensions, "bitwarden", "Bitwarden", "key", A::Bitwarden, Some(with_shift(0x58));
     Folder, Main, "extensions", "Extensions", "puzzle", A::Show(P::Addons), None;
-    Keys, Main, "bindings", "Keyboard shortcuts", "keyboard", A::Show(P::Keys), None;
-    Search, Main, "search", "Search engine", "search", A::Show(P::Search), None;
-    DefaultBrowser, Main, "default-browser", "Default browser", "globe", A::DefaultBrowser, None;
-    Sites, Main, "sites", "Home shortcuts", "house", A::Show(P::Sites), None;
-    Spaces, Main, "spaces", "Spaces", "spaces", A::Show(P::Spaces), Some(with_shift(0x4a));
+    Keys, Settings, "bindings", "Keyboard shortcuts", "keyboard", A::Configure(crate::settings::Section::Shortcuts), None;
+    Search, Settings, "search", "Search engine", "search", A::Show(P::Search), None;
+    DefaultBrowser, Settings, "default-browser", "Default browser", "globe", A::DefaultBrowser, None;
+    Sites, Settings, "sites", "Home shortcuts", "house", A::Show(P::Sites), None;
+    Spaces, Tabs, "spaces", "Spaces", "spaces", A::Show(P::Spaces), Some(with_shift(0x4a));
     NextSpace, Shortcut, "next-space", "Next space", "", A::Organize(crate::state::Organize::NextSpace), None;
-    Groups, Main, "groups", "Tab groups", "rail", A::Show(P::Groups(false)), Some(ctrl(0x47));
-    Library, Main, "library", "Bookmarks", "save", A::Show(P::Library(false)), Some(ctrl(0x42));
-    Shared, Main, "shared", "Shared tabs", "send", A::Show(P::Library(true)), None;
-    Full, Main, "full", "Full screen", "full", A::Full, Some(key(0x7a));
-    Borderless, Main, "window", "Borderless window", "window", A::Borderless, Some(key(0x79));
-    Compact, Main, "tabs", "Vertical tabs", "rail", A::ToggleRail, Some(with_shift(0x45));
-    Play, Main, "play", "Play in this tab", "game", A::Play, Some(with_shift(0x50));
-    Engines, Main, "engine", "Browser engine", "globe", A::Show(P::Engines), Some(with_shift(0x4d));
-    Sync, Main, "sync", "Sync phone", "sync", A::Sync, Some(with_shift(0x53));
-    Oled, Main, "oled", "OLED mode", "moon", A::ToggleOled, Some(with_shift(0x4f));
-    Saver, Main, "memory", "Memory saver", "leaf", A::ToggleSaver, None;
-    Unload, Main, "unload", "Unload other tabs", "pause", A::Unload, None;
-    Import, Main, "import", "Import browser data", "import", A::Import, Some(with_shift(0x42));
-    History, Main, "history", "Imported history", "history", A::Archive(4), Some(ctrl(0x48));
-    Isolated, Main, "isolated", "Isolated Play", "game", A::Show(P::LaunchPlay), None;
+    Groups, Tabs, "groups", "Tab groups", "rail", A::Show(P::Groups(false)), Some(ctrl(0x47));
+    Library, Library, "library", "Bookmarks", "save", A::Show(P::Library(false)), Some(ctrl(0x42));
+    Shared, Library, "shared", "Shared tabs", "send", A::Show(P::Library(true)), None;
+    Full, View, "full", "Full screen", "full", A::Full, Some(key(0x7a));
+    Borderless, View, "window", "Borderless window", "window", A::Borderless, Some(key(0x79));
+    Compact, Tabs, "tabs", "Vertical tabs", "rail", A::ToggleRail, Some(with_shift(0x45));
+    Play, Playback, "play", "Play in this tab", "game", A::Play, Some(with_shift(0x50));
+    Engines, View, "engine", "Browser engine", "globe", A::Show(P::Engines), Some(with_shift(0x4d));
+    Sync, Library, "sync", "Sync phone", "sync", A::Sync, Some(with_shift(0x53));
+    Oled, View, "oled", "OLED mode", "moon", A::ToggleOled, Some(with_shift(0x4f));
+    Saver, Settings, "memory", "Memory saver", "leaf", A::ToggleSaver, None;
+    Unload, Settings, "unload", "Unload other tabs", "pause", A::Unload, None;
+    Import, Library, "import", "Import browser data", "import", A::Import, Some(with_shift(0x42));
+    History, Library, "history", "Imported history", "history", A::Archive(4), Some(ctrl(0x48));
+    Isolated, Playback, "isolated", "Isolated Play", "game", A::Show(P::LaunchPlay), None;
     Unpacked, Extensions, "unpacked", "Load unpacked…", "new", A::ChooseExtension, None;
     Manage, Extensions, "manage", "Manage extensions", "puzzle", A::Show(P::Extensions), None;
-    Toolbar, Shortcut, "toolbar", "Tools menu", "", A::Show(P::Settings), None;
+    Toolbar, Shortcut, "toolbar", "Tools menu", "", A::Show(P::Tools), None;
     New, Shortcut, "new", "New tab", "", A::New, Some(ctrl(0x54));
     Close, Shortcut, "close", "Close tab", "", A::CloseCurrent, Some(ctrl(0x57));
     Next, Shortcut, "next", "Next tab", "", A::Cycle(true), Some(ctrl(9));
@@ -87,6 +96,19 @@ commands! {
     Bookmark, Shortcut, "bookmark", "Bookmark this page", "", A::Bookmark, Some(ctrl(0x44));
 }
 
+impl Menu {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tabs => "Tabs and spaces",
+            Self::Playback => "Play and media",
+            Self::View => "View",
+            Self::Library => "Library and sync",
+            Self::Extensions => "Extensions",
+            Self::Settings => "Settings",
+            _ => "Tools",
+        }
+    }
+}
 impl Tool {
     pub fn defaults() -> Vec<Self> {
         use Tool::*;
@@ -136,7 +158,7 @@ mod tests {
         let defaults = Tool::defaults();
         for (i, tool) in defaults.iter().enumerate() {
             assert!(!defaults[..i].contains(tool));
-            assert!(matches!(tool.spec().unwrap().menu, Menu::Main | Menu::Both));
+            assert_ne!(tool.spec().unwrap().menu, Menu::Shortcut);
         }
         assert!(Tool::Extension("dynamic".into()).spec().is_none());
     }

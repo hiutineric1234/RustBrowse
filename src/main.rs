@@ -21,6 +21,7 @@ mod screen;
 mod servo;
 mod servo_bar;
 mod session;
+mod settings;
 mod state;
 mod tools;
 mod transfer;
@@ -268,16 +269,9 @@ fn init() -> Result<(), String> {
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                 let key = msg.wParam.0 as u32;
-                if DATA.with(|state| {
-                    state.try_borrow().is_ok_and(|s| {
-                        s.as_ref()
-                            .is_some_and(|a| a.capture_key.is_some() && a.panel == Panel::Keys)
-                    })
-                }) {
-                    let chord = keys::Chord::read(key);
-                    if !chord.modifier() && msg.lParam.0 & (1 << 30) == 0 {
-                        post(hwnd, Event::Action(Action::Captured(chord)));
-                    }
+                // The settings window captures only its own keys. A selected
+                // shortcut must never intercept input sent to the address bar.
+                if settings::key_event(hwnd, &msg, key) {
                     continue;
                 }
                 let form = msg.hwnd != edit
@@ -476,10 +470,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             | Panel::Spaces
                             | Panel::Groups(_)
                             | Panel::Extensions
-                            | Panel::Keys
+                            | Panel::Category(_)
                             | Panel::Sites
                             | Panel::Addons
-                            | Panel::Settings
+                            | Panel::Tools
                             | Panel::Archive
                             | Panel::Sources
                     ) {
@@ -504,8 +498,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let x = (lp.0 as i16 as f32 / a.scale) as i32;
                 let y = ((lp.0 >> 16) as i16 as f32 / a.scale) as i32;
                 if msg == WM_MOUSEMOVE && a.panel == Panel::Page && a.pressed.is_none() {
-                    let peek =
-                        a.rail_width() == 56 && (0..56).contains(&x) && y >= a.header() && y < a.h;
+                    let peek = a.prefs.hover_tabs
+                        && a.rail_width() == 56
+                        && (0..56).contains(&x)
+                        && y >= a.header()
+                        && y < a.h;
                     if peek != a.peek_rail {
                         post(hwnd, Event::RailPeek(peek));
                     }

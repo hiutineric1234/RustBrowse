@@ -18,7 +18,7 @@ impl App {
             self.organizer_ui(p, width, height);
         } else if self.panel.engine_menu() {
             self.engine_menu_ui(p, width, height);
-        } else if matches!(self.panel, Panel::Settings | Panel::Addons) {
+        } else if self.panel.tool_menu() {
             self.tools_menu(p, width, height);
         } else if matches!(self.panel, Panel::Music | Panel::Volume) {
             self.sound_ui(p, width, height, dragging);

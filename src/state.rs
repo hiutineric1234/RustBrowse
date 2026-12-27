@@ -60,9 +60,8 @@ pub enum Panel {
     CloseGroup(String),
     DeleteSaved(usize),
     Engines,
-    Settings,
-    Keys,
-    ResetKeys,
+    Tools,
+    Category(commands::Menu),
     Library(bool),
     Sync,
     Confirm(Mode),
@@ -77,6 +76,8 @@ pub enum Panel {
 pub enum Action {
     Incognito,
     DefaultBrowser,
+    Configure(settings::Section),
+    TogglePeek,
     EndPrivate,
     Sound(music::Control),
     Play,
@@ -179,7 +180,7 @@ impl Action {
                 | Self::ToggleOled
                 | Self::ToggleSaver
                 | Self::Dismiss
-                | Self::Show(Panel::Settings | Panel::Music | Panel::Volume)
+                | Self::Show(Panel::Tools | Panel::Category(_) | Panel::Music | Panel::Volume)
                 | Self::Sound(_)
                 | Self::ExitPanel
                 | Self::Go(_)
@@ -202,6 +203,7 @@ pub enum Event {
     Environment(u64, Result<chromium::Environment, String>),
     Created(u64, Result<chromium::Page, String>),
     Exited(u32),
+    Preference(Action),
     PageFocus(u64),
     RailPeek(bool),
     Title(u64, String),
@@ -281,7 +283,7 @@ pub struct App {
     pub vault: Option<chromium::Vault>,
     pub popup: Option<popup::Popup>,
     pub peek_rail: bool,
-    pub capture_key: Option<usize>,
+    pub settings: Option<settings::Window>,
     vault_ticket: u64,
     pub extension_selected: Option<String>,
     pub saved: Vec<Snapshot>,
@@ -401,7 +403,7 @@ impl App {
             vault: None,
             popup: None,
             peek_rail: false,
-            capture_key: None,
+            settings: None,
             vault_ticket: 0,
             extension_selected: None,
             saved: previous.saved.clone(),
@@ -548,7 +550,10 @@ impl App {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
-    fn save_prefs(&mut self) {
+    pub(crate) fn save_prefs(&mut self) {
+        if let Some(w) = &self.settings {
+            w.refresh();
+        }
         if self.private {
             return;
         }
@@ -796,8 +801,7 @@ impl App {
         }
         edit::colors(self.edit, self.prefs.oled);
     }
-    fn set_panel(&mut self, p: Panel) {
-        self.capture_key = None;
+    pub(crate) fn set_panel(&mut self, p: Panel) {
         if p != Panel::Vault {
             self.extension_selected = None;
             self.vault = None;
@@ -1037,11 +1041,11 @@ impl App {
                 | Action::SaveGroup
                 | Action::Cycle(_)
                 | Action::Show(
-                    Panel::Groups(_) | Panel::Library(_) | Panel::Engines | Panel::Settings,
+                    Panel::Groups(_) | Panel::Library(_) | Panel::Engines | Panel::Tools,
                 ) if !self.isolated => {
                     self.back_to_browser(false);
                 }
-                Action::Play | Action::Show(Panel::Profiles | Panel::Settings | Panel::Engines) => {
+                Action::Play | Action::Show(Panel::Profiles | Panel::Tools | Panel::Engines) => {
                     if self.panel == Panel::Profiles {
                         self.set_panel(Panel::Page);
                     } else {
@@ -1194,69 +1198,22 @@ impl App {
                 }
             }
             Action::Dismiss => self.toast = None,
-            Action::Bind(i) => {
-                if self.panel == Panel::Keys && i < commands::COMMANDS.len() {
-                    self.capture_key = if self.capture_key == Some(i) {
-                        None
-                    } else {
-                        Some(i)
-                    };
-                    self.toast = None;
-                    unsafe {
-                        let _ = SetFocus(Some(self.hwnd));
-                    }
+            Action::Configure(section) => {
+                self.set_panel(Panel::Page);
+                if let Err(e) = self.show_settings(section) {
+                    self.notice(e);
                 }
             }
-            Action::Captured(chord) => {
-                if self.panel == Panel::Keys {
-                    if let Some(i) = self.capture_key.take() {
-                        if chord.key == 0x1b {
-                            self.toast = None;
-                        } else {
-                            let value = if matches!(chord.key, 8 | 46) {
-                                None
-                            } else {
-                                Some(chord)
-                            };
-                            match self.prefs.bind(i, value) {
-                                Ok(()) => {
-                                    self.toast = None;
-                                    self.save_prefs();
-                                }
-                                Err(e) => {
-                                    self.capture_key = Some(i);
-                                    self.notice(e);
-                                }
-                            }
-                        }
-                    }
-                }
+            Action::TogglePeek => {
+                self.prefs.hover_tabs = !self.prefs.hover_tabs;
+                self.peek_rail = false;
+                self.layout();
+                self.save_prefs();
             }
-            Action::DefaultKey(i) => {
-                if self.panel == Panel::Keys {
-                    self.capture_key = None;
-                    if let Some(cmd) = commands::COMMANDS.get(i) {
-                        match self.prefs.bind(i, cmd.default) {
-                            Ok(()) => {
-                                self.toast = None;
-                                self.save_prefs();
-                            }
-                            Err(e) => self.notice(e),
-                        }
-                    }
-                }
-            }
+            Action::Bind(_) | Action::DefaultKey(_) | Action::Captured(_) => {}
             Action::Pin(tool) => {
-                if !self.private
-                    && matches!(self.panel, Panel::Settings | Panel::Addons)
-                    && tool.pinnable(self)
-                {
-                    if self.prefs.pinned.contains(&tool) {
-                        self.prefs.pinned.retain(|v| v != &tool);
-                    } else {
-                        self.prefs.pinned.push(tool);
-                    }
-                    self.save_prefs();
+                if self.panel.tool_menu() {
+                    self.toggle_pin(tool);
                 }
             }
             Action::OpenExtensionLink(url) => {
@@ -1514,7 +1471,9 @@ impl App {
             Action::ExitPanel if matches!(self.panel, Panel::CloseGroup(_)) => {
                 self.set_panel(Panel::Groups(false))
             }
-            Action::ExitPanel if self.panel == Panel::ResetKeys => self.set_panel(Panel::Keys),
+            Action::ExitPanel if matches!(self.panel, Panel::Category(_)) => {
+                self.set_panel(Panel::Tools)
+            }
             Action::ExitPanel if self.panel == Panel::Sources => self.set_panel(Panel::Import),
             Action::ExitPanel if matches!(self.panel, Panel::Preview | Panel::Reading) => {
                 self.review_back()
@@ -1570,16 +1529,14 @@ impl App {
             Action::CloseApp => unsafe {
                 let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
-            Action::Scroll(change) if matches!(self.panel, Panel::Settings | Panel::Addons) => {
+            Action::Scroll(change) if self.panel.tool_menu() => {
                 self.scroll = self
                     .scroll
                     .saturating_add_signed(change as isize)
                     .min(self.menu_tools().len().saturating_sub(self.menu_rows()));
             }
             Action::Scroll(change) => {
-                self.capture_key = None;
                 let n = match self.panel {
-                    Panel::Keys => commands::COMMANDS.len(),
                     Panel::Archive => self.archive.visible.len(),
                     Panel::Sources => self.sources.len(),
                     Panel::Extensions => self.extensions.len(),
@@ -1630,7 +1587,7 @@ impl App {
                 if let Some(pop) = &self.popup {
                     pop.refresh();
                 }
-            } else if self.panel == Panel::Settings {
+            } else if self.panel.tool_menu() {
                 self.refresh();
             }
         }
@@ -1853,9 +1810,13 @@ impl App {
                         )
                 );
         match event {
+            Event::Preference(action) => self.setting_action(action),
             Event::RailPeek(open) => {
-                let open =
-                    open && self.panel == Panel::Page && self.rail_width() == 56 && !self.minimized;
+                let open = open
+                    && self.prefs.hover_tabs
+                    && self.panel == Panel::Page
+                    && self.rail_width() == 56
+                    && !self.minimized;
                 if self.peek_rail != open {
                     self.peek_rail = open;
                     self.position_popup();

@@ -3,6 +3,7 @@ mod floating;
 mod home;
 mod menu;
 mod organizer;
+mod preferences;
 mod rail;
 use crate::player::Profile;
 use crate::{
@@ -173,7 +174,6 @@ impl App {
 
                 Panel::Extensions => self.extensions_ui(&mut p),
                 Panel::Search => self.search_ui(&mut p),
-                Panel::Keys => self.keys_ui(&mut p),
                 Panel::Sites => self.sites_ui(&mut p),
                 Panel::SiteAddress(_) | Panel::SiteName(..) => self.site_form_ui(&mut p),
                 other => self.confirm_ui(&mut p, other),
@@ -1185,96 +1185,6 @@ impl App {
             .iter()
             .any(|t| t.engine == Some(Engine::Chromium) && t.loading && t.page.is_none())
     }
-    fn keys_ui(&mut self, p: &mut Canvas) {
-        use crate::commands::COMMANDS;
-        let (x, y, w) = self.heading(p, "Keyboard shortcuts");
-        self.btn(
-            p,
-            bx(x + w - 158, y + 4, 158, 39),
-            "Restore defaults",
-            Action::Show(Panel::ResetKeys),
-            0,
-        );
-        let help = if self.capture_key.is_some() {
-            "Press a shortcut now. Esc cancels. Backspace or Delete clears this binding."
-        } else {
-            "Click a shortcut and press the new keys. Use Ctrl, Alt or a function key."
-        };
-        p.text(
-            bx(x, y + 51, w, 30),
-            help,
-            14,
-            false,
-            if self.capture_key.is_some() {
-                MINT
-            } else {
-                SOFT
-            },
-            false,
-        );
-        self.scroll = self.scroll.min(COMMANDS.len().saturating_sub(self.rows()));
-        for (i, cmd) in COMMANDS
-            .iter()
-            .enumerate()
-            .skip(self.scroll)
-            .take(self.rows())
-        {
-            let r = bx(x, y + 89 + (i - self.scroll) as i32 * 60, w, 53);
-            let active = self.capture_key == Some(i);
-            let hot = self.target(r, Action::Bind(i));
-            p.glass(
-                r,
-                11,
-                if active {
-                    TINT
-                } else if hot {
-                    HOT
-                } else {
-                    CARD
-                },
-            );
-            p.text(
-                bx(x + 18, r.y, w - 362, r.h),
-                cmd.title,
-                15,
-                true,
-                self.fg(),
-                false,
-            );
-            let name = if active {
-                "Press keys…".into()
-            } else {
-                self.prefs
-                    .binding(cmd)
-                    .map(|k| k.label())
-                    .unwrap_or_else(|| "Click to set".into())
-            };
-            let field = bx(x + w - 335, r.y + 8, 223, 37);
-            p.glass(field, 8, if active { 0x214b40 } else { self.bg() });
-            p.text(
-                field,
-                &name,
-                14,
-                true,
-                if active || self.prefs.binding(cmd).is_some() {
-                    MINT
-                } else {
-                    SOFT
-                },
-                true,
-            );
-            if self.prefs.keys.contains_key(cmd.id) {
-                self.btn(
-                    p,
-                    bx(x + w - 99, r.y + 8, 88, 37),
-                    "Reset",
-                    Action::DefaultKey(i),
-                    0,
-                );
-            }
-        }
-        self.pager(p, COMMANDS.len());
-    }
     fn extensions_ui(&mut self, p: &mut Canvas) {
         let (x, y, w) = self.heading(p, "Extensions");
         if self.extension_page().is_none() {
@@ -1361,7 +1271,7 @@ impl App {
         self.pager(p, n);
     }
     fn confirm_ui(&mut self, p: &mut Canvas, panel: Panel) {
-        let (title,desc,detail,button)=match panel{
+        let (title,desc,detail,button): (String,&str,String,&str)=match panel{
             Panel::LaunchPlay if self.home()=>("Open Isolated Play?".into(),"This opens a separate window with its own login and no extensions.","It can reopen your last isolated game.".into(),"Open"),
             Panel::LaunchPlay=>("Move to Isolated Play?".into(),"A separate login is used. Unloading this tab may lose unsaved progress.",format!("Only the URL is transferred   ·   {}",host(&self.current().url)),"Open"),
             Panel::ReloadForPlay=>("Reload in Chromium?".into(),"This tab uses Servo. Reloading may lose unsaved progress or form data.","Other tabs and your engine preference stay the same.".into(),"Reload"),
@@ -1370,7 +1280,6 @@ impl App {
             Panel::Discard=>("Unload other tabs?".into(),"The URLs stay in the tab strip. Unsaved form changes and Servo navigation may be lost.","AFK games, paused games and Chromium tabs playing audio stay loaded.".into(),"Unload"),
             Panel::Remove(item)=>("Remove this link?".into(),"This removal will also be applied to your phone on the next sync.",item.url,"Remove"),
             Panel::Install(path)=>("Trust this extension?".into(),"An extension may read and change pages you visit. Only load code you trust.",path,"Load"),
-            Panel::ResetKeys=>("Restore default shortcuts?".to_owned(),"This removes all custom keyboard shortcuts.","Your pinned tools and other settings will stay the same.".into(),"Restore"),
             Panel::RemoveSite(i)=>("Remove this shortcut?".into(),"This only removes the site from your home page.",self.prefs.sites.get(i).map(|s|s.title.clone()).unwrap_or_default(),"Remove"),
             Panel::RemoveExt(id)=>("Remove extension?".into(),"This removes it from Sable's Chromium profile.",self.extensions.iter().find(|e|e.id==id).map(|e|e.name.clone()).unwrap_or_default(),"Remove"),
             _=>return

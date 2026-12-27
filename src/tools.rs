@@ -80,6 +80,7 @@ impl Tool {
         let cmd = self.spec().expect("each built-in has a descriptor");
         let hint = match self {
             Engines => a.prefs.mode.label(),
+            TabsMenu => a.current_space().name.as_str(),
             Music if a.music.playing() => "Playing",
             Bitwarden if a.prefs.bitwarden_id.is_none() => "Set up",
             Search => a.prefs.search.label(),
@@ -106,16 +107,18 @@ impl Tool {
 
 impl App {
     pub fn menu_tools(&self) -> Vec<Tool> {
-        let folder = self.panel == Panel::Addons;
+        let menu = match self.panel {
+            Panel::Category(m) => m,
+            Panel::Addons => Menu::Extensions,
+            _ => Menu::Main,
+        };
         let mut tools = Vec::new();
         for cmd in COMMANDS {
-            let here = match cmd.menu {
-                Menu::Main => !folder,
-                Menu::Extensions => folder,
-                Menu::Both => true,
-                Menu::Shortcut => false,
-            };
-            if !here || (self.private && !cmd.action.in_private()) {
+            if cmd.menu != menu || (self.private && !cmd.action.in_private()) {
+                continue;
+            }
+            // A private window only offers commands that leave the normal profile alone.
+            if self.private && matches!(cmd.tool, Tool::LibraryMenu) {
                 continue;
             }
             if cmd.tool == Tool::Unpacked {
@@ -130,6 +133,14 @@ impl App {
                 );
             }
             tools.push(cmd.tool.clone());
+        }
+        if menu == Menu::Main {
+            if self.private {
+                tools.extend([Tool::Search, Tool::Saver]);
+            } else {
+                tools.retain(|t| *t != Tool::Preferences);
+                tools.push(Tool::Preferences);
+            }
         }
         tools
     }

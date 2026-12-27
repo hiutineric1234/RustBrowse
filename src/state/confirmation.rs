@@ -4,11 +4,6 @@ use super::*;
 impl App {
     pub(super) fn confirm_panel(&mut self) {
         match self.panel.clone() {
-            Panel::ResetKeys => {
-                self.prefs.keys.clear();
-                self.set_panel(Panel::Keys);
-                self.save_prefs();
-            }
             Panel::Bitwarden if !self.private && !self.isolated => {
                 if self.bitwarden_job.is_some() || self.adding_bitwarden {
                     self.notice("The previous download is still finishing.");
@@ -57,7 +52,7 @@ impl App {
                     Ok(summary) => {
                         self.archive = Default::default();
                         if let Err(e) = self.archive.load(&self.base) {
-                            self.set_panel(Panel::Settings);
+                            self.set_panel(Panel::Tools);
                             self.notice(e);
                         } else {
                             self.set_panel(Panel::Archive);

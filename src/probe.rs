@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod popups;
+mod preferences;
 mod spaces;
 mod window_modes;
 // Windows reuses process IDs. Reserve a fresh folder atomically for every
@@ -404,6 +405,8 @@ impl Probe {
         };
         let hwnd = a.hwnd;
         let event = |c| post(hwnd, Event::Action(c));
+        let setting = |action| post(hwnd, Event::Preference(action));
+        let binding = a.settings.as_ref().and_then(|w| w.capture);
         use player::Profile;
         let profile = |visible, low, muted, paused| {
             a.current()
@@ -421,6 +424,7 @@ impl Probe {
             220..=229 | 250..=259 => self.popup_probe(a),
             230..=249 | 2280 | 2380 => self.window_modes(a),
             260..=289 => self.space_probe(a),
+            400..=414 | 416..=426 => self.settings_probe(a),
             201 => {
                 event(Action::Go(self.server.clone()));
                 self.advance(202, "Starting Chromium");
@@ -605,10 +609,10 @@ impl Probe {
                     return;
                 }
                 event(Action::ExitPanel);
-                event(Action::Show(Panel::Settings));
+                event(Action::Show(Panel::Tools));
                 self.advance(77, "Tools");
             }
-            77 if a.panel == Panel::Settings => {
+            77 if a.panel == Panel::Tools => {
                 if !a.prefs.pinned.contains(&tools::Tool::Bitwarden)
                     || a.prefs.pinned.contains(&tools::Tool::Sync)
                 {
@@ -616,12 +620,13 @@ impl Probe {
                     return;
                 }
                 self.snap(a, "tools");
-                event(Action::Pin(tools::Tool::Sync));
-                event(Action::Pin(tools::Tool::Volume));
-                event(Action::Scroll(30));
-                self.advance(155, "Pin sync and unpin volume");
+                if self.click_popup(a, Action::Show(Panel::Category(commands::Menu::Library))) {
+                    self.advance(400, "Choose a tool category");
+                }
             }
-            155 if a.scroll > 0 => {
+            155 if a.panel == Panel::Category(commands::Menu::Playback)
+                && !a.prefs.pinned.contains(&tools::Tool::Volume) =>
+            {
                 let pins = model::Prefs::load(&a.base.join("Preferences.json")).pinned;
                 if !pins.contains(&tools::Tool::Sync) || pins.contains(&tools::Tool::Volume) {
                     self.end(a, "FAIL pin persistence");
@@ -894,23 +899,27 @@ impl Probe {
                 && self.normal == screen::visible_bounds(a.hwnd).unwrap()
                 && a.rail_width() > 0 =>
             {
-                event(Action::Show(Panel::Keys));
-                event(Action::Bind(bitwarden_key()));
+                event(Action::Configure(settings::Section::Shortcuts));
+                setting(Action::Bind(bitwarden_key()));
                 self.advance(161, "Select a command to bind");
             }
-            161 if a.capture_key == Some(bitwarden_key()) => {
-                self.snap(a, "keyboard-shortcuts");
-                Self::key(a, VK_F10.0);
+            161 if binding == Some(bitwarden_key()) => {
+                self.snap_settings(a, "keyboard-shortcuts");
+                Self::settings_key(a, VK_F10.0);
                 self.advance(162, "Try an existing shortcut");
             }
-            162 if a.capture_key == Some(bitwarden_key())
-                && a.toast.is_some()
+            162 if binding == Some(bitwarden_key())
+                && a.settings.as_ref().is_some_and(|w| w.message.is_some())
                 && a.fullscreen.is_none() =>
             {
-                Self::key(a, VK_F8.0);
+                Self::settings_key(a, VK_F8.0);
                 self.advance(163, "Assign F8 to Bitwarden");
             }
-            163 if a.capture_key.is_none() && a.panel == Panel::Keys => {
+            163 if binding.is_none()
+                && a.settings
+                    .as_ref()
+                    .is_some_and(|w| w.section == settings::Section::Shortcuts) =>
+            {
                 if model::Prefs::load(&a.base.join("Preferences.json"))
                     .key_action(keys::Chord::read(0x77))
                     != Some(Action::Bitwarden)
@@ -918,25 +927,29 @@ impl Probe {
                     self.end(a, "FAIL saved binding");
                     return;
                 }
+                Self::settings_key(a, VK_ESCAPE.0);
+                self.advance(415, "Return to the page without reloading");
+            }
+            415 if a.settings.is_none() && a.current().ticket == self.ticket => {
                 Self::key(a, VK_F8.0);
                 self.advance(164, "Use the new binding");
             }
             164 if a.panel == Panel::Bitwarden => {
                 event(Action::ExitPanel);
-                event(Action::Show(Panel::Keys));
-                event(Action::Bind(bitwarden_key()));
+                event(Action::Configure(settings::Section::Shortcuts));
+                setting(Action::Bind(bitwarden_key()));
                 self.advance(165, "Capture again");
             }
-            165 if a.capture_key == Some(bitwarden_key()) => {
-                Self::key(a, VK_DELETE.0);
+            165 if binding == Some(bitwarden_key()) => {
+                Self::settings_key(a, VK_DELETE.0);
                 self.advance(166, "Clear binding");
             }
-            166 if a.capture_key.is_none()
+            166 if binding.is_none()
                 && a.prefs
                     .binding(&commands::COMMANDS[bitwarden_key()])
                     .is_none() =>
             {
-                event(Action::DefaultKey(bitwarden_key()));
+                setting(Action::DefaultKey(bitwarden_key()));
                 self.advance(167, "Restore binding");
             }
             167 if a.prefs.keys.is_empty() => self.end(a, "PASS"),
@@ -1387,7 +1400,7 @@ impl Probe {
                     self.end(a, "FAIL saved session");
                     return;
                 }
-                event(Action::Show(Panel::Settings));
+                event(Action::Show(Panel::Tools));
                 self.advance(15, "Verified session, selected tab and library");
             }
             15 => {

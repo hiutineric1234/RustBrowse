@@ -8,8 +8,8 @@ impl App {
             p,
             bx(self.w - 48, 7, 36, 34),
             "more",
-            Action::Show(Panel::Settings),
-            self.panel == Panel::Settings,
+            Action::Show(Panel::Tools),
+            self.panel.tool_menu(),
         );
         let pins = if self.private {
             vec![Tool::Music, Tool::Volume, Tool::Incognito]
@@ -114,15 +114,34 @@ impl App {
 
     pub(super) fn tools_menu(&mut self, p: &mut Canvas, w: i32, h: i32) {
         let folder = self.panel == Panel::Addons;
-        let header = if folder {
-            "Extensions"
-        } else if self.private {
-            "Incognito tools"
-        } else {
-            "Tools"
+        let header = match self.panel {
+            Panel::Category(menu) => menu.label(),
+            Panel::Addons => "Extensions",
+            _ if self.private => "Incognito",
+            _ => "Tools",
         };
-        p.text(bx(18, 4, w - 140, 39), header, 18, true, self.fg(), false);
-        if !self.private {
+        let sub = folder || matches!(self.panel, Panel::Category(_));
+        let x = if sub {
+            self.icon_button(
+                p,
+                bx(8, 6, 33, 33),
+                "back",
+                Action::Show(Panel::Tools),
+                false,
+            );
+            47
+        } else {
+            18
+        };
+        p.text(
+            bx(x, 4, w - x - 140, 39),
+            header,
+            18,
+            true,
+            self.fg(),
+            false,
+        );
+        if !self.private && sub {
             p.text(
                 bx(w - 166, 6, 114, 36),
                 "Pin to toolbar",
@@ -140,7 +159,7 @@ impl App {
         for (n, tool) in items.iter().skip(self.scroll).take(rows).enumerate() {
             let y = 53 + n as i32 * 37;
             let (title, icon, hint, action) = tool.command(self);
-            let can_pin = !self.private && tool.pinnable(self);
+            let can_pin = sub && !self.private && tool.pinnable(self);
             let r = bx(9, y, if can_pin { w - 63 } else { w - 18 }, 34);
             let hot = self.target(r, action);
             if hot {
@@ -167,8 +186,15 @@ impl App {
                 self.fg(),
                 false,
             );
-            if *tool == Tool::Folder {
-                p.icon("next", r.x + r.w - 17, r.cy(), SOFT);
+            if matches!(
+                tool,
+                Tool::Folder
+                    | Tool::TabsMenu
+                    | Tool::PlaybackMenu
+                    | Tool::ViewMenu
+                    | Tool::LibraryMenu
+            ) {
+                p.icon("forward", r.x + r.w - 17, r.cy(), SOFT);
             } else if !hint.is_empty() {
                 p.text(bx(r.x + r.w - 98, y, 95, r.h), &hint, 12, false, SOFT, true);
             }
@@ -227,6 +253,8 @@ impl App {
                 bx(15, y, w - 30, 32),
                 if self.private {
                     "Private window"
+                } else if !sub {
+                    "Open a category to pin tools to the toolbar."
                 } else if folder {
                     "Regular Chromium profile"
                 } else {
