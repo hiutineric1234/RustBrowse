@@ -7,7 +7,9 @@ import org.json.*;
 
 /** The local session and named snapshots remain separate from the shared library. */
 final class Tabs {
+  private static final Object WRITE_LOCK = new Object();
   static final class Page {
+    Page opener; // A live site-opened page owns this reference only until it is released.
     String group, url, title;
     int scroll;
     Page(String group) {
@@ -23,12 +25,16 @@ final class Tabs {
       title = json.optString("title", "");
       scroll = Math.max(0, json.optInt("scroll", 0));
     }
-    JSONObject json() throws Exception {
+    boolean restorable() {
+      return !url.isEmpty() && Library.valid(url) && (opener == null || !WebLinks.sensitive(url));
+    }
+    JSONObject json() throws JSONException {
+      boolean save = restorable();
       return new JSONObject()
           .put("group", group)
-          .put("url", url)
-          .put("title", title)
-          .put("scroll", scroll);
+          .put("url", save ? url : "")
+          .put("title", save ? title : "")
+          .put("scroll", save ? scroll : 0);
     }
     String label(boolean zh) {
       return url.isEmpty() ? (zh ? "新分頁" : "New tab")
@@ -39,18 +45,31 @@ final class Tabs {
   final ArrayList<JSONObject> saved = new ArrayList<>();
   final SharedPreferences store;
   int index = 0;
+  Tabs() {
+    store = null;
+    open.add(new Page("Incognito"));
+  }
   Tabs(Context ctx) throws Exception {
     store = ctx.getSharedPreferences("windows", Context.MODE_PRIVATE);
     JSONObject state = new JSONObject(store.getString("tabs", "{}"));
-    JSONArray rows = state.optJSONArray("open");
-    for (int i = 0; rows != null && i < rows.length(); i++)
+    JSONArray rows = state.has("open") ? state.getJSONArray("open") : new JSONArray();
+    for (int i = 0; i < rows.length(); i++)
       open.add(new Page(rows.getJSONObject(i)));
     if (open.isEmpty())
       open.add(new Page("Main"));
     index = Math.max(0, Math.min(open.size() - 1, state.optInt("selected", 0)));
-    JSONArray archive = state.optJSONArray("saved");
-    for (int i = 0; archive != null && i < archive.length(); i++)
-      saved.add(archive.getJSONObject(i));
+    saved.addAll(savedGroups(state));
+  }
+  private static ArrayList<JSONObject> savedGroups(JSONObject state) throws JSONException {
+    JSONArray archive = state.has("saved") ? state.getJSONArray("saved") : new JSONArray();
+    ArrayList<JSONObject> groups = new ArrayList<>();
+    for (int i = 0; i < archive.length(); i++) {
+      JSONObject group = archive.getJSONObject(i);
+      if (group.getString("name").trim().isEmpty() || group.getJSONArray("tabs").length() == 0)
+        throw new JSONException("Invalid saved group");
+      groups.add(group);
+    }
+    return groups;
   }
   Page active() {
     return open.get(index);
@@ -67,20 +86,59 @@ final class Tabs {
         n++;
     return n;
   }
+  // Import and browser activities can be alive at the same time. Merge only
+  // the section each writer owns and preserve the existing on-disk format.
+  private JSONObject latest() throws JSONException {
+    return new JSONObject(store.getString("tabs", "{}"));
+  }
+  private void storeState(JSONObject state) {
+    store.edit().putString("tabs", state.toString()).apply();
+  }
   void persist() {
+    if (store == null)
+      return;
     try {
       JSONArray rows = new JSONArray();
       for (Page p : open) rows.put(p.json());
-      JSONArray archive = new JSONArray();
-      for (JSONObject b : saved) archive.put(b);
-      String data = new JSONObject()
-                        .put("selected", index)
-                        .put("open", rows)
-                        .put("saved", archive)
-                        .toString();
-      store.edit().putString("tabs", data).apply();
-    } catch (Exception e) {
+      synchronized (WRITE_LOCK) {
+        JSONObject state = latest();
+        storeState(state.put("selected", index).put("open", rows));
+      }
+    } catch (JSONException e) {
       throw new IllegalStateException("Session cannot be saved", e);
+    }
+  }
+  private void saveGroups(JSONObject state, ArrayList<JSONObject> groups) throws JSONException {
+    JSONArray archive = new JSONArray();
+    for (JSONObject group : groups) archive.put(group);
+    storeState(state.put("saved", archive));
+    saved.clear();
+    saved.addAll(groups);
+  }
+  String insertGroup(String title, JSONArray pages, int selected) throws JSONException {
+    if (store == null || pages.length() == 0 || title.trim().isEmpty())
+      throw new JSONException("Cannot save group");
+    synchronized (WRITE_LOCK) {
+      JSONObject state = latest();
+      ArrayList<JSONObject> groups = savedGroups(state);
+      HashSet<String> used = new HashSet<>();
+      for (JSONObject group : groups) used.add(group.getString("name"));
+      String name = title;
+      for (int n = 2; used.contains(name); n++) name = title + " (" + n + ")";
+      groups.add(0, new JSONObject().put("name", name).put("tabs", pages).put("index", selected));
+      saveGroups(state, groups);
+      return name;
+    }
+  }
+  void deleteSaved(JSONObject expected) throws JSONException {
+    if (store == null)
+      return;
+    synchronized (WRITE_LOCK) {
+      JSONObject state = latest();
+      ArrayList<JSONObject> groups = savedGroups(state);
+      if (!groups.removeIf(group -> group.toString().equals(expected.toString())))
+        throw new JSONException("Saved group has changed");
+      saveGroups(state, groups);
     }
   }
   void add(String g) {
@@ -94,6 +152,8 @@ final class Tabs {
     if (open.isEmpty())
       open.add(new Page("Main"));
     index = open.indexOf(before);
+    if (index < 0 && p.opener != null)
+      index = open.indexOf(p.opener);
     if (index < 0) {
       for (int i = 0; i < open.size(); i++)
         if (open.get(i).group.equals(p.group))
@@ -117,19 +177,15 @@ final class Tabs {
     JSONArray rows = new JSONArray();
     int current = 0;
     for (Page p : open)
-      if (active().group.equals(p.group) && !p.url.isEmpty()) {
+      if (active().group.equals(p.group) && p.restorable()) {
         if (p == active())
           current = rows.length();
         rows.put(p.json());
       }
     if (rows.length() == 0)
       return false;
-    HashSet<String> used = new HashSet<>();
-    for (JSONObject b : saved) used.add(b.getString("name"));
-    String base = name;
-    for (int n = 2; used.contains(name); n++) name = base + " (" + n + ")";
-    saved.add(0, new JSONObject().put("name", name).put("tabs", rows).put("index", current));
     persist();
+    insertGroup(name, rows, current);
     return true;
   }
   void reopen(JSONObject b) throws Exception {

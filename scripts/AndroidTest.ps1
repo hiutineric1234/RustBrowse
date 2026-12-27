@@ -1,4 +1,4 @@
-param([switch]$Software)
+param([switch]$Software,[switch]$PlayFixture)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $base=$PWD.Path
@@ -113,13 +113,6 @@ try {
     if(!($log -match 'PASS')){Get-Content "$test\bridge.err" -Tail 8;throw 'Android sync test failed'}
     if(!$bridge.WaitForExit(6000) -or $bridge.ExitCode -ne 0){Get-Content "$test\bridge.out","$test\bridge.err" -Tail 8;throw 'Windows sync test failed'}
     Get-Content "$test\bridge.out" -Tail 6
-    # Replace the test-only build on this emulator with the exact signed APK to be delivered.
-    Invoke-SableDevice install -r "$base\dist\Sable-Android.apk"
-    if($LASTEXITCODE){throw 'Release install failed'}
-    Invoke-SableDevice shell am start -W -n app.sable.companion/.BrowserActivity
-    Save-SablePhoneScreen 'phone-start'
-    Invoke-SableDevice shell input tap 476 1540
-    Save-SablePhoneScreen 'phone-tabs'
     function Get-SablePhoneUI {
         Invoke-SableDevice shell uiautomator dump /sdcard/sable-ui.xml | Out-Null
         return (Invoke-SableDevice shell cat /sdcard/sable-ui.xml) -join ' '
@@ -132,6 +125,86 @@ try {
         Invoke-SableDevice shell input tap $x $y
         Start-Sleep -Milliseconds 700
     }
+    function Open-SableOption([string]$label) {
+        Invoke-SablePhoneControl (Get-SablePhoneUI) 'Page options'
+        $menu=Get-SablePhoneUI
+        if(!([xml]$menu).SelectSingleNode("//node[@text='$label']")) {
+            Invoke-SableDevice shell input swipe 380 1120 380 470 390
+            Start-Sleep -Milliseconds 750
+            $menu=Get-SablePhoneUI
+        }
+        $menu | Set-Content "$test/phone-options.xml"
+        Invoke-SablePhoneControl $menu $label
+    }
+    # Exercise a real gesture, window.open, postMessage and window.close without a network.
+    function Wait-SablePopupPage([string]$title,[string]$file) {
+        $until=[DateTime]::UtcNow.AddSeconds(12)
+        do {
+            $events=(Invoke-SableDevice logcat -d -s 'SablePopupQA:I' '*:S') -join ' '
+            if($events.Contains($title)){break}
+            Start-Sleep -Milliseconds 300
+        }while([DateTime]::UtcNow -lt $until)
+        $events | Set-Content "$test/popup-events.log"
+        $page=Get-SablePhoneUI
+        $page | Set-Content "$test/$file.xml"
+        Save-SablePhoneScreen "popup-$file"
+        if(!$events.Contains($title)){throw "WebView did not show $title"}
+        return $page
+    }
+    function Invoke-SablePopupButton([string]$xml) {
+        # A WebView need not expose DOM nodes to UIAutomator. The local test
+        # document uses a full-width button at the top of its own viewport.
+        $node=([xml]$xml).SelectSingleNode("//node[@class='android.webkit.WebView']")
+        if(!$node -or $node.bounds -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$'){throw 'No popup WebView'}
+        $x=[int](([int]$Matches[1]+[int]$Matches[3])/2)
+        $y=[int]([int]$Matches[2]+([int]$Matches[4]-[int]$Matches[2])/12)
+        Invoke-SableDevice shell input tap $x $y
+    }
+    Invoke-SableDevice shell am start -W -n app.sable.companion/.PopupProbe | Out-Null
+    $opener=Wait-SablePopupPage 'Opening page' 'opener'
+    Invoke-SablePopupButton $opener
+    $child=Wait-SablePopupPage 'Child window' 'child'
+    if($child -notmatch 'about:blank'){throw 'Missing separate child window address'}
+    Invoke-SablePopupButton $child
+    $returned=Wait-SablePopupPage 'Parent confirmed' 'returned'
+    if($returned -notmatch 'sable.test/opener'){
+        throw 'Popup failed to return to the original page'
+    }
+    Open-SableOption 'Close tab'
+    'PASS App popup, address isolation, postMessage and live opener restoration'
+    # Check removal of private WebView data while the disposable package is debuggable.
+    # The only target accepted above is the isolated SableTest emulator.
+    Invoke-SableDevice shell am start -W -n app.sable.companion/.BrowserActivity | Out-Null
+    Open-SableOption 'Incognito'
+    if((Get-SablePhoneUI) -notmatch 'End Incognito'){throw 'Private home did not open in the test package'}
+    Invoke-SableDevice shell input tap 192 106
+    Start-Sleep -Milliseconds 650
+    Invoke-SableDevice shell input text example.net
+    Invoke-SableDevice shell input keyevent 66
+    Start-Sleep -Seconds 3
+    $debugPage=Get-SablePhoneUI
+    $debugPage | Set-Content "$test/private-test-view.xml"
+    $scratch=Invoke-SableDevice shell run-as app.sable.companion ls -1 . cache
+    $scratch | Set-Content "$test/phone-scratch.log"
+    if ($debugPage -notmatch 'https://example.net/' -or $debugPage -notmatch 'android.webkit.WebView'){throw 'Private WebView did not load'}
+    if (!($scratch -match '^app_webview_sableprivate_[0-9a-f]{32}$')) {throw 'Missing private WebView directory'}
+    Invoke-SablePhoneControl $debugPage 'End Incognito'
+    for($i=0; $i -lt 30; $i++) {
+        $remaining=Invoke-SableDevice shell run-as app.sable.companion ls -1 . cache
+        $remaining | Set-Content "$test/phone-scratch-after.log"
+        if ($LASTEXITCODE) {throw 'Private directory check failed'}
+        if (!($remaining -match 'sableprivate_')) {break}
+        Start-Sleep -Milliseconds 250
+    }
+    if ($remaining -match 'sableprivate_'){throw 'Private WebView files retained after exit'}
+    'PASS Private WebView directory created and released'
+    # Replace the test-only build on this emulator with the exact signed APK to be delivered.
+    Invoke-SableDevice install -r "$base\dist\Sable-Android.apk"
+    if($LASTEXITCODE){throw 'Release install failed'}
+    Invoke-SableDevice shell am start -W -n app.sable.companion/.BrowserActivity
+    Save-SablePhoneScreen 'phone-start'
+    Invoke-SableDevice shell input tap 476 1540
+    Save-SablePhoneScreen 'phone-tabs'
     $tabs=Get-SablePhoneUI
     if($tabs -notmatch 'Tabs &amp; groups' -or $tabs -notmatch 'Both' -or $tabs -notmatch 'Sable demo'){throw 'Missing tab groups in installed APK'}
     Invoke-SableDevice shell input keyevent 4
@@ -169,6 +242,109 @@ try {
     $returned=Get-SablePhoneUI
     if($returned -notmatch 'Page options' -or $returned -notmatch 'https://example.org/' -or $returned -notmatch 'Library and sync'){throw 'Back did not restore the current page and controls'}
     'PASS Full screen shows just the WebView and Back restores current page and controls'
+
+    if ($PlayFixture) {
+        # 30 s of PCM silence in an emulator-only document. No user library access.
+        $wave=Join-Path $test 'SableSilent.wav'
+        $pcm=[byte[]]::new(8000*2*30)
+        $writer=[IO.BinaryWriter]::new([IO.File]::Create($wave))
+        try {
+            $writer.Write([Text.Encoding]::ASCII.GetBytes('RIFF'))
+            $writer.Write([int]($pcm.Length+36))
+            $writer.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
+            $writer.Write([int]16);$writer.Write([int16]1);$writer.Write([int16]1)
+            $writer.Write([int]8000);$writer.Write([int]16000);$writer.Write([int16]2)
+            $writer.Write([int16]16);$writer.Write([Text.Encoding]::ASCII.GetBytes('data'))
+            $writer.Write([int]$pcm.Length);$writer.Write($pcm)
+        } finally {$writer.Dispose()}
+        Invoke-SableDevice push $wave /sdcard/Download/SableSilent.wav
+        Invoke-SableDevice shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/SableSilent.wav | Out-Null
+    }
+    foreach($option in @('Music player','Video volume')) {
+        Open-SableOption $option
+        $panel=Get-SablePhoneUI
+        if ($panel -notmatch '100%' -or $panel -notmatch 'Allow boost up to 500%' -or $panel -notmatch 'android.widget.SeekBar'){throw "Missing level controls in $option"}
+        Invoke-SablePhoneControl $panel 'Allow boost up to 500%'
+        $panel=Get-SablePhoneUI
+        if(!([xml]$panel).SelectSingleNode("//node[@checked='true' and @text='Allow boost up to 500%']")){throw 'Boost unavailable'}
+        if($option -eq 'Music player'){
+            if($panel -notmatch 'Open files' -or $panel -notmatch 'Play'){throw 'Missing playback controls'}
+            Save-SablePhoneScreen 'phone-music'
+            if ($PlayFixture) {
+                Invoke-SablePhoneControl $panel 'Open files'
+                Start-Sleep -Seconds 2
+                $picker=Get-SablePhoneUI
+                if ($picker -notmatch 'SableSilent') {
+                    Invoke-SablePhoneControl $picker 'Show roots'
+                    $roots=Get-SablePhoneUI
+                    $roots | Set-Content "$test/phone-roots.xml"
+                    Invoke-SablePhoneControl $roots 'Downloads'
+                    $picker=Get-SablePhoneUI
+                }
+                $picker | Set-Content "$test/phone-audio-picker.xml"
+                $song=([xml]$picker).SelectSingleNode("//node[starts-with(@text,'SableSilent')]")
+                if (!$song){throw 'Could not find the silent fixture in Downloads'}
+                Invoke-SablePhoneControl $picker $song.text
+                Start-Sleep -Seconds 1
+                $panel=Get-SablePhoneUI
+                Invoke-SablePhoneControl $panel 'Pause'
+                Invoke-SablePhoneControl (Get-SablePhoneUI) '+10 s'
+                Invoke-SablePhoneControl (Get-SablePhoneUI) 'Play'
+                Invoke-SablePhoneControl (Get-SablePhoneUI) 'Clear'
+                $panel=Get-SablePhoneUI
+                if ($panel -notmatch 'Choose audio files'){throw 'Playlist clear failed'}
+                'PASS Local PCM file selection, playback, pause, seek, resume and clear'
+            }
+        }
+        Invoke-SablePhoneControl $panel 'Reset to 100%'
+        if(([xml](Get-SablePhoneUI)).SelectSingleNode("//node[@checked='true' and @text='Allow boost up to 500%']")){throw 'Boost was not reset'}
+        Invoke-SableDevice shell input keyevent 4
+        Start-Sleep -Milliseconds 650
+    }
+    'PASS Both audio dialogs and opt-in boost reset'
+    $privateIds=@()
+    foreach ($session in 1,2) {
+        Open-SableOption 'Incognito'
+        Start-Sleep -Milliseconds 900
+        $child=(Invoke-SableDevice shell pidof app.sable.companion:incognito)
+        if(!$child -or $privateIds -contains $child){throw 'A new isolated private process did not start'}
+        $privateIds+=$child
+        $privateUi=Get-SablePhoneUI
+        if($privateUi -notmatch 'End Incognito' -or $privateUi -match 'Library and sync|Bookmarks &amp; sync|example.net|example.org'){throw 'Unexpected private home contents'}
+        if ($session -eq 1){
+            Invoke-SableDevice shell input tap 192 106
+            Start-Sleep -Milliseconds 800
+            Invoke-SableDevice shell input text example.net
+            Invoke-SableDevice shell input keyevent 66
+            Start-Sleep -Seconds 3
+            $privatePage=Get-SablePhoneUI
+            if($privatePage -notmatch 'https://example.net/' -or $privatePage -notmatch 'android.webkit.WebView'){throw 'Could not open private WebView'}
+            Invoke-SablePhoneControl $privatePage 'End Incognito'
+        } else {
+            Invoke-SableDevice shell input keyevent 4
+        }
+        Start-Sleep -Milliseconds 1400
+        $regular=Get-SablePhoneUI
+        if($regular -notmatch 'https://example.org/' -or $regular -notmatch 'Library and sync' -or $regular -match 'example.net'){throw 'Private activity changed the regular session'}
+    }
+    'PASS Two independent Incognito activities, site load, session isolation and normal-page restoration'
+    Open-SableOption 'Add to home'
+    Invoke-SablePhoneControl (Get-SablePhoneUI) 'OK'
+    Invoke-SablePhoneControl (Get-SablePhoneUI) 'New tab'
+    $homeUI=Get-SablePhoneUI
+    if($homeUI -notmatch 'example.org' -or $homeUI -notmatch 'Search with Google'){throw 'Missing custom site or initial Google search provider'}
+    Invoke-SablePhoneControl $homeUI 'Search engine'
+    Invoke-SablePhoneControl (Get-SablePhoneUI) 'DuckDuckGo'
+    if((Get-SablePhoneUI) -notmatch 'Search with DuckDuckGo'){throw 'Provider did not change'}
+    Invoke-SableDevice shell am force-stop app.sable.companion
+    Invoke-SableDevice shell am start -W -n app.sable.companion/.BrowserActivity
+    Start-Sleep -Milliseconds 1100
+    $homeUI=Get-SablePhoneUI
+    if($homeUI -notmatch 'example.org' -or $homeUI -notmatch 'Search with DuckDuckGo'){throw 'Failed to restore custom sites and provider'}
+    Invoke-SablePhoneControl $homeUI 'Search engine'
+    Invoke-SablePhoneControl (Get-SablePhoneUI) 'Google'
+    Invoke-SablePhoneControl (Get-SablePhoneUI) 'example.org'
+    'PASS Add shortcut, save search engine, cold startup and navigate from home'
     Invoke-SableDevice shell am force-stop app.sable.companion
     Invoke-SableDevice shell am start -W -n app.sable.companion/.BrowserActivity
     Save-SablePhoneScreen 'phone-reopened'

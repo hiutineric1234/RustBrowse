@@ -38,9 +38,34 @@ public final class Probe extends Activity {
         // Seed exactly the same state on every launch of the disposable test build.
         check(getSharedPreferences("library", MODE_PRIVATE).edit().clear().commit());
         check(getSharedPreferences("windows", MODE_PRIVATE).edit().clear().commit());
+        check(getSharedPreferences("home", MODE_PRIVATE).edit().clear().commit());
+        HomeOptions normal = new HomeOptions(this, false, false, () -> {});
+        HomeOptions temporary = new HomeOptions(this, false, true, () -> {});
+        check(normal.sites.size() == 4 && temporary.sites.isEmpty());
+        check(normal.search("words & 語").equals("https://www.google.com/search?q=words+%26+%E8%AA%9E"));
+        for (int i = 0; i < HomeOptions.ENGINES.length; i++) {
+          temporary.engine = i;
+          check(Library.valid(temporary.search("multi word 其他")));
+        }
+        Tabs privateTabs = new Tabs();
+        privateTabs.active().url = "https://example.org/private";
+        privateTabs.persist();
+        check(new Tabs(this).active().url.isEmpty());
         Library library = new Library(this);
         check(!Library.valid("javascript:alert(1)") && !Library.valid("https://a:b@site.test"));
         check("https://example.org/".equals(Library.normalize("example.org")));
+        String idn = WebLinks.normalize("例子.香港:8443/搜尋?q=中文#結果", WebLinks.LIVE);
+        check(idn.startsWith("https://xn--") && idn.contains(":8443/%") && Library.valid(idn));
+        check(WebLinks.sensitive("https://example.org/#/finish?%63ode=one"));
+        check(WebLinks.sensitive("https://example.org/path/reset_password/123"));
+        check(!WebLinks.sensitive("https://example.org/search?q=token"));
+        String redirect = "https://example.org/?signature=" + String.join("", Collections.nCopies(5400, "x"));
+        check(WebLinks.navigable(redirect) && !Library.valid(redirect));
+        Tabs scratch = new Tabs(this);
+        scratch.active().url = redirect;
+        scratch.active().title = "Transient title";
+        scratch.persist();
+        check(new Tabs(this).active().url.isEmpty() && new Tabs(this).active().title.isEmpty());
         library.change("tab", "https://example.org/android", "Android · 分頁", false);
         library.change("bookmark", "https://example.org/old", "Old", false);
         String old = library.json();
@@ -100,15 +125,32 @@ public final class Probe extends Activity {
           db.scan(getAssets().open("transfer-sample.json"), preview, all);
           check(db.find(-1, "", 0).size() == 7);
           check(db.find(3, "SCIENCE", 0).size() == 1 && db.find(4, "閱讀", 0).size() == 1);
+          Tabs older = new Tabs(this);
           String saved = db.saveGroup(db.find(1, "", 0).get(0));
+          older.active().url = "https://example.org/foreground";
+          older.active().title = "Late title";
+          older.persist();
+          check(new Tabs(this).active().title.equals("Late title"));
           Tabs updated = new Tabs(this);
           check(updated.saved.get(0).getString("name").equals(saved)
               && updated.saved.get(0).getInt("index") == 1);
           check(updated.saved.get(0).getJSONArray("tabs").length() == 2);
+          Tabs foreground = new Tabs(this);
+          foreground.active().title = "Foreground";
+          foreground.persist();
+          updated.deleteSaved(updated.saved.get(0));
+          check(new Tabs(this).active().title.equals("Foreground"));
+          foreground.persist();
+          check(new Tabs(this).saved.size() == updated.saved.size());
+          db.saveGroup(db.find(1, "", 0).get(0));
+          foreground.active().url = "";
+          foreground.persist();
+          check(new Tabs(this).saved.size() == updated.saved.size() + 1);
+          check(Library.cleanTitle("標題🌙test", 3).equals("標題🌙"));
         }
         Log.i("SableTest",
             "PASS QR, TLS fingerprint rejection, bidirectional sync, deletions, groups, restart, "
-            + "transfer, changed file rollback");
+            + "transfer, changed file rollback, Unicode domain, redirects, concurrent groups");
       } catch (Throwable e) {
         Log.e("SableTest", "FAIL " + e, e);
       } finally {

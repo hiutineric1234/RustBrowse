@@ -12,7 +12,12 @@ $android="$platform/android.jar"
 if(!(Test-Path -LiteralPath $android) -or !(Test-Path -LiteralPath "$java/bin/javac.exe")) { throw "Install API 36, build-tools 36.x and a recent JDK" }
 $zxing="$root/.tools/downloads/zxing.jar"
 $dest="$root/dist"
-$out="$root/target/mobile"
+$mobile="$root/target/mobile"
+New-Item -ItemType Directory -Force -Path $mobile | Out-Null
+# One staging tree per build keeps retired classes, test code and assets out of the APK.
+$stageName="stage-$([Guid]::NewGuid().ToString('N'))"
+$out=(New-Item -ItemType Directory -Path (Join-Path $mobile $stageName)).FullName
+try {
 $app="$root/android/app/src/main"
 $keys="$root/.tools/signing"
 New-Item -ItemType Directory -Force -Path "$out/classes","$out/gen","$out/dex",$keys,$dest,"$root/.tools/downloads" | Out-Null
@@ -28,16 +33,17 @@ $manifest="$app/AndroidManifest.xml"
 $assets=if($TestBuild){"$out/test-assets"}else{"$out/release-assets"}
 New-Item -ItemType Directory -Path $assets -Force | Out-Null
 Copy-Item -LiteralPath "$root/third-party/Apache-2.0.txt" -Destination "$assets/ZXing-Apache-2.0.txt"
+Copy-Item -LiteralPath "$root/assets/audio/volume.js" -Destination "$assets/volume.js"
 if($TestBuild) {
     Copy-Item -LiteralPath "$root/tests/transfer-sample.json" -Destination $assets
-    $apk="$out/Sable-Test.apk"
+    $apk="$mobile/Sable-Test.apk"
     $manifest="$out/test-manifest.xml"
-    (Get-Content -Raw "$app/AndroidManifest.xml").Replace('<application ','<application android:debuggable="true" ').Replace('</application>','<activity android:name=".Probe" android:exported="true"/></application>') | Set-Content $manifest
+    (Get-Content -Raw "$app/AndroidManifest.xml").Replace('<application ','<application android:debuggable="true" ').Replace('</application>','<activity android:name=".Probe" android:exported="true"/><activity android:name=".PopupProbe" android:exported="true"/></application>') | Set-Content $manifest
 }
 & "$bt/aapt2.exe" link -I $android -A $assets -o "$out/base.apk" --java "$out/gen" --manifest $manifest "$out/res.zip"
 Assert-SableAndroidStep Link
 $files=Get-ChildItem -Path "$app/java","$out/gen" -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName
-if($TestBuild){$files+="$root/tests/Probe.java"}
+if($TestBuild){$files+=@("$root/tests/Probe.java","$root/tests/PopupProbe.java")}
 $classes=if($TestBuild){"$out/probe-classes"}else{"$out/classes"}
 New-Item -ItemType Directory -Path $classes -Force | Out-Null
 & "$java/bin/javac.exe" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath $android -classpath "$zxing;$bt/core-lambda-stubs.jar" -d $classes @files
@@ -58,9 +64,18 @@ if(!(Test-Path -LiteralPath $store)){
     & "$java/bin/keytool.exe" -genkeypair -noprompt -keystore $store -alias sable -dname 'CN=Sable Local Build' -keyalg RSA -keysize 3072 -validity 10000 -storepass:file "$keys/local-password" -keypass:file "$keys/local-password"
     Assert-SableAndroidStep Key
 }
-& "$java/bin/java.exe" -jar "$bt/lib/apksigner.jar" sign --ks $store --ks-key-alias sable --ks-pass "file:$keys/local-password" --out $apk "$out/aligned.apk"
+& "$java/bin/java.exe" -jar "$bt/lib/apksigner.jar" sign --ks $store --ks-key-alias sable --ks-pass "file:$keys/local-password" --out "$out/signed.apk" "$out/aligned.apk"
 Assert-SableAndroidStep Sign
-& "$java/bin/java.exe" -jar "$bt/lib/apksigner.jar" verify --verbose $apk
+& "$java/bin/java.exe" -jar "$bt/lib/apksigner.jar" verify --verbose "$out/signed.apk"
 Assert-SableAndroidStep Verify
+Copy-Item -LiteralPath "$out/signed.apk" -Destination $apk -Force
 & "$bt/aapt.exe" dump badging $apk | Select-String "package:|sdkVersion|launchable-activity|uses-permission"
 Get-Item $apk | Format-Table Name,Length
+} finally {
+    $stage = Get-Item -LiteralPath $out -Force
+    $parent = (Resolve-Path -LiteralPath $mobile).Path
+    if ($stage.Parent.FullName -eq $parent -and $stage.Name -eq $stageName -and
+        -not ($stage.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Remove-Item -LiteralPath $stage.FullName -Force -Recurse
+    }
+}

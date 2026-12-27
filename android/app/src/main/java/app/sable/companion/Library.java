@@ -6,7 +6,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.TreeMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -58,33 +57,16 @@ final class Library {
   static String clean(String s) {
     return s.replaceAll("[\\p{Cc}\\u202A-\\u202E\\u2066-\\u2069]", "");
   }
+  static String cleanTitle(String s, int max) {
+    String text = clean(s);
+    return text.codePointCount(0, text.length()) > max
+        ? text.substring(0, text.offsetByCodePoints(0, max)) : text;
+  }
   static boolean valid(String s) {
-    try {
-      URI u = new URI(s);
-      return utf8(s) <= 4096
-          && ("http".equalsIgnoreCase(u.getScheme()) || "https".equalsIgnoreCase(u.getScheme()))
-          && u.getHost() != null && u.getRawUserInfo() == null && u.getPort() <= 65535
-          && !s.contains("\\") && clean(s).equals(s);
-    } catch (Exception ignored) {
-      return false;
-    }
+    return WebLinks.valid(s, WebLinks.STORED);
   }
   static String normalize(String raw) throws Exception {
-    String s = raw.trim();
-    if (!s.contains("://"))
-      s = "https://" + s;
-    if (!valid(s))
-      throw new Exception("Use an HTTP or HTTPS link without a password.");
-    URI u = new URI(s);
-    String scheme = u.getScheme().toLowerCase(Locale.ROOT);
-    int p = u.getPort();
-    boolean omit =
-        p == -1 || ("http".equals(scheme) && p == 80) || ("https".equals(scheme) && p == 443);
-    return new URI(scheme + "://" + u.getHost().toLowerCase(Locale.ROOT) + (omit ? "" : ":" + p)
-        + (u.getRawPath().isEmpty() ? "/" : u.getRawPath())
-        + (u.getRawQuery() == null ? "" : "?" + u.getRawQuery())
-        + (u.getRawFragment() == null ? "" : "#" + u.getRawFragment()))
-        .toASCIIString();
+    return WebLinks.normalize(raw, WebLinks.STORED);
   }
   static String host(String url) {
     return URI.create(url).getHost();
@@ -158,11 +140,9 @@ final class Library {
       TreeMap<String, Item> rows = parse(json());
       Item old = rows.get(k + "\n" + u);
       long time = Math.max(System.currentTimeMillis(), old == null ? 1 : old.stamp + 1);
-      t = clean(t.trim());
+      t = cleanTitle(t.trim(), 200);
       if (t.isEmpty())
         t = host(u);
-      if (t.codePointCount(0, t.length()) > 200)
-        t = t.substring(0, t.offsetByCodePoints(0, 200));
       put(rows, new Item(k, u, d ? "" : t, time, d));
       save(rows);
     }

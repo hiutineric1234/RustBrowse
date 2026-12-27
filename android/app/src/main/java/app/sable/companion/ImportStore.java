@@ -173,7 +173,7 @@ final class ImportStore extends SQLiteOpenHelper {
               if (++count > LIMIT)
                 throw new IOException("Too many links");
               Row r = row(reader);
-              if (r.kind < 0 || !Library.valid(r.url)) {
+              if (r.kind < 0 || !Library.valid(r.url) || WebLinks.sensitive(r.url)) {
                 out.skipped++;
                 continue;
               }
@@ -237,10 +237,6 @@ final class ImportStore extends SQLiteOpenHelper {
     if (title.isEmpty())
       throw new IOException("No group");
     Tabs tabs = new Tabs(app);
-    Set<String> used = new HashSet<>();
-    for (JSONObject s : tabs.saved) used.add(s.optString("name"));
-    String name = title;
-    for (int n = 2; used.contains(name); n++) name = title + " (" + n + ")";
     int selected = 0;
     JSONArray pages = new JSONArray();
     try (Cursor cur = getReadableDatabase().rawQuery(
@@ -250,7 +246,7 @@ final class ImportStore extends SQLiteOpenHelper {
         Row item = new Row(cur);
         if (item.selected)
           selected = pages.length();
-        Tabs.Page page = new Tabs.Page(name);
+        Tabs.Page page = new Tabs.Page(title);
         page.title = item.title;
         page.url = item.url;
         pages.put(page.json());
@@ -258,8 +254,6 @@ final class ImportStore extends SQLiteOpenHelper {
     }
     if (pages.length() == 0 || pages.length() > 500)
       throw new IOException("Invalid group size");
-    tabs.saved.add(0, new JSONObject().put("name", name).put("tabs", pages).put("index", selected));
-    tabs.persist();
-    return name;
+    return tabs.insertGroup(title, pages, selected);
   }
 }

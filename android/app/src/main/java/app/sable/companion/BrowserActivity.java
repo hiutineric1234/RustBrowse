@@ -13,7 +13,6 @@ import android.view.*;
 import android.view.inputmethod.*;
 import android.webkit.*;
 import android.widget.*;
-import java.net.URLEncoder;
 import java.util.*;
 import org.json.JSONObject;
 
@@ -21,10 +20,12 @@ import org.json.JSONObject;
  * Native controls above the Android system WebView. Background pages keep URLs
  * and scroll positions, so a large restored session creates just one WebView.
  */
-public final class BrowserActivity extends Activity {
+public class BrowserActivity extends Activity {
   static final int BACK = 0xff111819, SURFACE = 0xff202a2a, FG = 0xffecf1ef, MINT = 0xff9fe6c7,
                    DIM = 0xffacb8b5;
-  private boolean zh, restoreScroll;
+  private boolean zh, restoreScroll, secret;
+  private HomeOptions home;
+  private AudioTools audio;
   private Tabs tabs;
   private Library library;
   private LinearLayout root, toolbar, nav;
@@ -33,6 +34,7 @@ public final class BrowserActivity extends Activity {
   private EditText address;
   private TextView switcher;
   private WebView browser;
+  private final WindowStack parents = new WindowStack();
   private boolean fullPage;
   private View movie;
   private WebChromeClient.CustomViewCallback movieExit;
@@ -86,11 +88,23 @@ public final class BrowserActivity extends Activity {
   }
   @Override
   protected void onCreate(Bundle state) {
-    super.onCreate(state);
+    secret = this instanceof IncognitoActivity;
+    super.onCreate(secret ? null : state);
     zh = Locale.getDefault().getLanguage().equals("zh");
-    library = new Library(this);
+    if (secret && !((IncognitoActivity) this).ready()) {
+      notice(tr("A separate private session is unavailable.", "無法開啟獨立無痕視窗。"));
+      finish();
+      return;
+    }
+    if (!secret)
+      library = new Library(this);
+    home = new HomeOptions(this, zh, secret, () -> {
+      if (tabs != null && tabs.active().url.isEmpty())
+        display();
+    });
+    audio = new AudioTools(this, zh);
     try {
-      tabs = new Tabs(this);
+      tabs = secret ? new Tabs() : new Tabs(this);
     } catch (Exception e) {
       new AlertDialog.Builder(this)
           .setMessage(
@@ -101,6 +115,11 @@ public final class BrowserActivity extends Activity {
       return;
     }
     root = row(true);
+    if (secret) {
+      root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+      if (Build.VERSION.SDK_INT >= 29)
+        root.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+    }
     root.setBackground(Glass.sky());
     root.setGravity(Gravity.TOP);
     root.setOnApplyWindowInsetsListener((v, i) -> {
@@ -128,7 +147,9 @@ public final class BrowserActivity extends Activity {
     address.setBackground(shape(SURFACE));
     address.setPadding(dp(15), 0, dp(12), 0);
     address.setSelectAllOnFocus(true);
-    address.setImeOptions(EditorInfo.IME_ACTION_GO);
+    address.setSaveEnabled(!secret);
+    address.setImeOptions(EditorInfo.IME_ACTION_GO
+        | (secret ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING : 0));
     address.setFilters(new InputFilter[] {new InputFilter.LengthFilter(4096)});
     address.setOnKeyListener((v, key, event) -> {
       if (key != KeyEvent.KEYCODE_ENTER && key != KeyEvent.KEYCODE_NUMPAD_ENTER)
@@ -186,8 +207,10 @@ public final class BrowserActivity extends Activity {
     switcher = button("", tr("Tabs and groups", "分頁及群組"), 16, SURFACE, v -> tabsDialog());
     nav.addView(switcher, flex(dp(46)));
     gap(nav, 4);
-    nav.addView(button(tr("Library", "書籤"), tr("Library and sync", "書籤及同步"), 14, 0,
-                    v -> openLibrary()),
+    nav.addView(secret
+            ? button(tr("End", "結束"), tr("End Incognito", "結束無痕模式"), 14, 0, v -> finish())
+            : button(tr("Library", "書籤"), tr("Library and sync", "書籤及同步"), 14, 0,
+                v -> openLibrary()),
         new LinearLayout.LayoutParams(dp(76), dp(48)));
     LinearLayout.LayoutParams navSize = new LinearLayout.LayoutParams(-1, -2);
     navSize.setMargins(dp(8), dp(3), dp(8), dp(5));
@@ -196,7 +219,7 @@ public final class BrowserActivity extends Activity {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
           android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> back(true));
     String incoming = getIntent().getStringExtra("open");
-    if (state == null && Library.valid(incoming))
+    if (!secret && state == null && Library.valid(incoming))
       add(incoming);
     else
       display();
@@ -204,7 +227,7 @@ public final class BrowserActivity extends Activity {
   @Override
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
-    if (tabs != null && Library.valid(intent.getStringExtra("open")))
+    if (!secret && tabs != null && Library.valid(intent.getStringExtra("open")))
       add(intent.getStringExtra("open"));
   }
   private void openLibrary() {
@@ -229,9 +252,9 @@ public final class BrowserActivity extends Activity {
           && !s.startsWith("localhost:")) {
         if (s.matches("^[a-zA-Z][a-zA-Z0-9+.-]*:.*"))
           throw new Exception();
-        s = "https://duckduckgo.com/?q=" + URLEncoder.encode(s, "UTF-8");
+        s = home.search(s);
       }
-      navigate(Library.normalize(s));
+      navigate(WebLinks.normalize(s, WebLinks.LIVE));
     } catch (Exception e) {
       notice(tr("Enter a web link or search.", "請輸入網址或搜尋。"));
     }
@@ -251,10 +274,12 @@ public final class BrowserActivity extends Activity {
     display();
   }
   private void navigate(String url) {
-    if (!Library.valid(url))
+    if (!WebLinks.navigable(url))
       return;
     keyboardOff();
     Tabs.Page page = tabs.active();
+    parents.clear();
+    page.opener = null;
     page.url = url;
     page.title = "";
     page.scroll = 0;
@@ -267,6 +292,8 @@ public final class BrowserActivity extends Activity {
       browser.loadUrl(url);
   }
   private void dispose() {
+    if (audio != null)
+      audio.resetPage();
     if (fullPage)
       setFullPage(false);
     if (movie != null)
@@ -275,34 +302,96 @@ public final class BrowserActivity extends Activity {
       WebView old = browser;
       browser = null;
       content.removeView(old);
-      old.stopLoading();
-      old.setWebChromeClient(null);
-      old.setWebViewClient(new WebViewClient());
-      old.destroy();
+      WindowStack.release(old);
     }
   }
-  @SuppressLint("SetJavaScriptEnabled")
-  private void display() {
-    dispose();
-    content.removeAllViews();
+  private void showAddress(Tabs.Page page) {
     progress.setVisibility(View.INVISIBLE);
     keyboardOff();
-    Tabs.Page page = tabs.active();
     address.setText(page.url);
     address.setSelection(0);
     switcher.setText(String.valueOf(tabs.count(page.group)));
     switcher.setContentDescription(
         tr("Tabs and groups, ", "分頁及群組，") + page.group + ", " + tabs.open.size());
     tabs.persist();
-    restoreScroll = page.scroll > 0;
-    if (page.url.isEmpty()) {
+  }
+  private void display() {
+    dispose();
+    content.removeAllViews();
+    Tabs.Page page = tabs.active();
+    WebView previous = parents.take(page);
+    if (previous == null) {
+      for (Tabs.Page item : tabs.open) item.opener = null;
+    } else if (WebLinks.navigable(previous.getUrl())) {
+      page.url = previous.getUrl();
+    }
+    showAddress(page);
+    restoreScroll = previous == null && page.scroll > 0;
+    if (previous != null) {
+      browser = previous;
+      content.addView(previous, -1, -1);
+    } else if (page.url.isEmpty() || page.url.equals("about:blank")) {
+      page.url = "";
+      address.setText("");
       startPage();
+    } else {
+      browser = createPage(page);
+      content.addView(browser, -1, -1);
+      browser.loadUrl(page.url);
+    }
+  }
+
+  WebView newWebView() {
+    return new WebView(this);
+  }
+
+  private boolean openChild(Tabs.Page page, WebView view, boolean gesture, android.os.Message result) {
+    if (!gesture || view != browser || page != tabs.active() || isFinishing()
+        || !(result.obj instanceof WebView.WebViewTransport))
+      return false;
+    Tabs.Page child = new Tabs.Page(page.group);
+    child.url = "about:blank";
+    child.opener = page;
+    WebView next = createPage(child);
+    remember();
+    if (movie != null)
+      hideMovie();
+    if (fullPage)
+      setFullPage(false);
+    audio.resetPage();
+    parents.push(page, view);
+    content.removeView(view);
+    tabs.open.add(child);
+    tabs.index = tabs.open.size() - 1;
+    browser = next;
+    restoreScroll = false;
+    showAddress(child);
+    content.addView(next, -1, -1);
+    // Let the runtime supply the target, opener and original request body.
+    ((WebView.WebViewTransport) result.obj).setWebView(next);
+    result.sendToTarget();
+    return true;
+  }
+
+  private void closeChild(Tabs.Page child) {
+    if (secret && tabs.open.size() == 1) {
+      finish();
       return;
     }
-    WebView w = new WebView(this);
-    browser = w;
+    tabs.close(child);
+    display();
+  }
+
+  @SuppressLint("SetJavaScriptEnabled")
+  private WebView createPage(Tabs.Page page) {
+    WebView w = newWebView();
     w.setBackgroundColor(BACK);
     WebSettings s = w.getSettings();
+    if (secret) {
+      w.setSaveEnabled(false);
+      s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+      s.setSaveFormData(false);
+    }
     s.setJavaScriptEnabled(true);
     s.setDomStorageEnabled(true);
     s.setAllowFileAccess(false);
@@ -313,22 +402,32 @@ public final class BrowserActivity extends Activity {
     s.setDisplayZoomControls(false);
     s.setLoadWithOverviewMode(true);
     s.setUseWideViewPort(true);
-    s.setSupportMultipleWindows(false);
+    s.setSupportMultipleWindows(true);
     s.setJavaScriptCanOpenWindowsAutomatically(false);
     CookieManager.getInstance().setAcceptThirdPartyCookies(w, false);
     w.setWebViewClient(new WebViewClient() {
+      private boolean allowed(String url) {
+        return WebLinks.navigable(url) || ("about:blank".equals(url) && page.opener != null);
+      }
       @Override
       public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-        return request.isForMainFrame() && !Library.valid(request.getUrl().toString());
+        return request.isForMainFrame() && !allowed(request.getUrl().toString());
       }
       @Override
       public void onPageStarted(WebView v, String url, Bitmap icon) {
-        if (v != browser)
+        if (v != browser && !parents.contains(page, v))
           return;
-        if (!Library.valid(url)) {
+        if (!allowed(url)) {
           v.stopLoading();
           return;
         }
+        if (v != browser) {
+          page.url = url;
+          page.scroll = 0;
+          tabs.persist();
+          return;
+        }
+        audio.resetPage();
         checkOrigin(page.url, url);
         if (!url.equals(page.url)) {
           page.scroll = 0;
@@ -342,7 +441,7 @@ public final class BrowserActivity extends Activity {
       }
       @Override
       public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
-        if (v == browser && Library.valid(url)) {
+        if (v == browser && allowed(url)) {
           checkOrigin(page.url, url);
           page.url = url;
           if (!address.hasFocus())
@@ -372,6 +471,7 @@ public final class BrowserActivity extends Activity {
           if (fullPage)
             setFullPage(false);
           hideMovie();
+          audio.resetPage();
           content.removeView(v);
           browser = null;
           v.destroy();
@@ -379,11 +479,24 @@ public final class BrowserActivity extends Activity {
           content.addView(button(tr("Page stopped. Reload", "網頁停止，重新載入"), "Reload", 16,
                               SURFACE, b -> display()),
               -1, -1);
+        } else {
+          parents.processGone(v);
         }
         return true;
       }
     });
     w.setWebChromeClient(new WebChromeClient() {
+      @Override
+      public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message result) {
+        return openChild(page, v, gesture, result);
+      }
+      @Override
+      public void onCloseWindow(WebView v) {
+        v.post(() -> {
+          if (!isFinishing() && v == browser && page == tabs.active() && page.opener != null)
+            closeChild(page);
+        });
+      }
       @Override
       public void onProgressChanged(WebView v, int n) {
         if (v == browser) {
@@ -394,15 +507,17 @@ public final class BrowserActivity extends Activity {
       }
       @Override
       public void onReceivedTitle(WebView v, String title) {
-        if (v == browser && title != null) {
-          String t = Library.clean(title);
-          page.title = t.length() > 180 ? t.substring(0, 180) : t;
-          tabs.persist();
+        if ((v == browser || parents.contains(page, v)) && title != null) {
+          String titleText = Library.cleanTitle(title, 180);
+          if (!page.title.equals(titleText)) {
+            page.title = titleText;
+            tabs.persist();
+          }
         }
       }
       @Override
       public void onShowCustomView(View view, CustomViewCallback callback) {
-        if (movie != null) {
+        if (w != browser || movie != null) {
           callback.onCustomViewHidden();
           return;
         }
@@ -413,11 +528,11 @@ public final class BrowserActivity extends Activity {
       }
       @Override
       public void onHideCustomView() {
-        hideMovie();
+        if (w == browser)
+          hideMovie();
       }
     });
-    content.addView(w, -1, -1);
-    w.loadUrl(page.url);
+    return w;
   }
   private void hideMovie() {
     if (movie == null)
@@ -504,75 +619,154 @@ public final class BrowserActivity extends Activity {
     main.setGravity(Gravity.CENTER);
     main.addView(new MainActivity.Orbit(this), dp(160), dp(96));
     space(main, 12);
-    main.addView(label("Sable", 38, FG, true));
+    main.addView(label(secret ? tr("Incognito", "無痕模式") : "Sable", 38, FG, true));
     space(main, 10);
     TextView group = label(tabs.active().group + "   ▾", 15, MINT, true);
     group.setOnClickListener(v -> tabsDialog());
     main.addView(group, -1, dp(43));
     space(main, 18);
-    String[][] sites = {{"YouTube", "https://www.youtube.com/"},
-        {"Wikipedia", "https://en.wikipedia.org/"}, {"GitHub", "https://github.com/"},
-        {"ChatGPT", "https://chatgpt.com/"}};
-    for (int i = 0; i < 4; i += 2) {
-      LinearLayout strip = row(false);
-      for (int j = i; j < i + 2; j++) {
-        final String[] site = sites[j];
-        strip.addView(button(site[0], site[0], 15, SURFACE, v -> navigate(site[1])), flex(dp(55)));
-        if (j == i)
-          gap(strip, 10);
+    String engine = tr("Search with ", "搜尋器  ") + HomeOptions.ENGINES[home.engine] + "   ▾";
+    main.addView(button(engine, tr("Search engine", "搜尋器"), 15, SURFACE,
+        v -> home.chooseEngine()), -1, dp(49));
+    space(main, 14);
+    if (secret) {
+      TextView caption = label(tr(
+          "Closing this window discards its tabs and site data. Websites and your network may still see your activity.",
+          "關閉視窗後會清除無痕分頁及網站資料。網站和網絡供應商仍可能知道你的瀏覽活動。"),
+          15, DIM, false);
+      caption.setSingleLine(false);
+      caption.setLineSpacing(dp(3), 1);
+      main.addView(caption, -1, -2);
+      space(main, 20);
+      String end = tr("End Incognito", "結束無痕模式");
+      main.addView(button(end, end, 15, MINT, v -> finish()), -1, dp(52));
+    } else {
+      int count = home.sites.size();
+      for (int i = 0; i <= count; i += 2) {
+        LinearLayout strip = row(false);
+        for (int j = i; j < i + 2 && j <= count; j++) {
+          final int index = j;
+          if (j < count) {
+            String[] site = home.sites.get(j);
+            TextView icon = button(site[0], site[0], 15, SURFACE, v -> navigate(site[1]));
+            icon.setOnLongClickListener(v -> {
+              home.actions(index);
+              return true;
+            });
+            strip.addView(icon, flex(dp(52)));
+          } else {
+            String add = tr("Add site", "新增網站");
+            strip.addView(button("＋  " + add, add, 15, SURFACE, v -> home.edit(-1, "")),
+                flex(dp(52)));
+          }
+          if (j == i && j < count)
+            gap(strip, 10);
+        }
+        main.addView(strip, -1, -2);
+        space(main, 10);
       }
-      main.addView(strip, -1, -2);
-      space(main, 10);
+      if (count > 0)
+        main.addView(label(tr("Hold a site to edit shortcuts", "長按網站可編輯捷徑"), 13, DIM, false));
+      space(main, 13);
+      String sync = tr("Bookmarks & sync", "書籤及同步");
+      main.addView(button(sync, sync, 15, MINT, v -> openLibrary()), -1, dp(52));
     }
-    space(main, 11);
-    String sync = tr("Bookmarks & sync", "書籤及同步");
-    main.addView(button(sync, sync, 15, MINT, v -> openLibrary()), -1, dp(52));
     sc.addView(main, -1, -2);
     content.addView(sc, -1, -1);
   }
+
+  static AlertDialog showDialog(Activity context, AlertDialog.Builder builder) {
+    AlertDialog dialog = builder.create();
+    if (context instanceof IncognitoActivity)
+      dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    dialog.show();
+    return dialog;
+  }
+
+  private void saveLink(Tabs.Page page, boolean bookmark) {
+    if (secret || page.url.isEmpty()) {
+      notice(tr("Open a page first.", "請先開啟網頁。"));
+      return;
+    }
+    try {
+      library.change(bookmark ? "bookmark" : "tab", page.url, page.label(zh), false);
+      notice(bookmark ? tr("Bookmark saved", "已儲存書籤")
+                      : tr("Link saved. Open Library to sync.", "已儲存連結，打開書籤同步。"));
+    } catch (Exception e) {
+      notice(tr("Could not save the page.", "未能儲存網頁。"));
+    }
+  }
+
   private void more() {
     Tabs.Page p = tabs.active();
-    String[] opts = new String[] {tr("Save bookmark", "加入書籤"),
-        tr("Send to shared tabs", "加入共享分頁"), tr("Copy link", "複製連結"),
-        tr("Tab groups", "分頁群組"), tr("Save this group", "儲存群組"),
-        tr("Full screen", "全螢幕"), tr("Close tab", "關閉分頁")};
-    new AlertDialog.Builder(this)
-        .setTitle(p.label(zh))
-        .setItems(opts,
-            (d, n) -> {
-              if (n < 3 && p.url.isEmpty()) {
-                notice(tr("Open a page first.", "請先開啟網頁。"));
-                return;
-              }
-              try {
-                if (n <= 1) {
-                  library.change(n == 0 ? "bookmark" : "tab", p.url, p.label(zh), false);
-                  notice(n == 0
-                          ? tr("Bookmark saved", "已儲存書籤")
-                          : tr("Link saved. Open Library to sync.", "已儲存連結，打開書籤同步。"));
-                } else if (n == 2) {
-                  getSystemService(android.content.ClipboardManager.class)
-                      .setPrimaryClip(ClipData.newPlainText(p.label(zh), p.url));
-                } else if (n == 3)
-                  tabsDialog();
-                else if (n == 4)
-                  nameDialog(1);
-                else if (n == 5)
-                  setFullPage(true);
-                else {
-                  remember();
-                  tabs.close(p);
-                  display();
-                }
-              } catch (Exception e) {
-                notice(tr("Could not save the page.", "未能儲存網頁。"));
-              }
-            })
-        .show();
+    LinkedHashMap<String, Runnable> actions = new LinkedHashMap<>();
+    if (!secret) {
+      actions.put(tr("Save bookmark", "加入書籤"), () -> saveLink(p, true));
+      actions.put(tr("Send to shared tabs", "加入共享分頁"), () -> saveLink(p, false));
+      actions.put(tr("Copy link", "複製連結"), () -> {
+        if (p.url.isEmpty())
+          notice(tr("Open a page first.", "請先開啟網頁。"));
+        else
+          getSystemService(android.content.ClipboardManager.class)
+              .setPrimaryClip(ClipData.newPlainText(p.label(zh), p.url));
+      });
+      actions.put(tr("Tab groups", "分頁群組"), this::tabsDialog);
+      actions.put(tr("Save this group", "儲存群組"), () -> nameDialog(1));
+    }
+    actions.put(tr("Full screen", "全螢幕"), () -> setFullPage(true));
+    actions.put(tr("Close tab", "關閉分頁"), () -> {
+      if (secret && tabs.open.size() == 1) {
+        finish();
+        return;
+      }
+      remember();
+      tabs.close(p);
+      display();
+    });
+    actions.put(tr("Music player", "音樂播放器"), audio::showMusic);
+    actions.put(tr("Video volume", "影片音量"), () -> audio.showVolume(browser));
+    if (secret)
+      actions.put(tr("End Incognito", "結束無痕模式"), this::finish);
+    else if (Build.VERSION.SDK_INT >= 28)
+      actions.put(tr("Incognito", "無痕模式"), () ->
+          startActivityForResult(new Intent(this, IncognitoActivity.class)
+              .putExtra("provider", home.engine), IncognitoActivity.REQUEST));
+    actions.put(tr("Search engine", "搜尋器"), home::chooseEngine);
+    if (!secret)
+      actions.put(tr("Add to home", "加到首頁"), () -> home.edit(-1, p.url));
+    String[] labels = actions.keySet().toArray(new String[0]);
+    showDialog(this, new AlertDialog.Builder(this)
+        .setTitle(secret ? tr("Incognito", "無痕模式") : p.label(zh))
+        .setItems(labels, (d, n) -> actions.get(labels[n]).run()));
+  }
+
+  @Override
+  protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    if (result != RESULT_OK)
+      return;
+    if (request == IncognitoActivity.REQUEST && !secret)
+      IncognitoActivity.ended(this, data);
+    if (request == AudioTools.REQUEST && audio != null)
+      audio.picked(data);
   }
 
   private void tabsDialog() {
     remember();
+    if (secret) {
+      String[] labels = new String[tabs.open.size()];
+      for (int i = 0; i < labels.length; i++)
+        labels[i] = tabs.open.get(i).label(zh);
+      showDialog(this, new AlertDialog.Builder(this)
+          .setTitle(tr("Incognito tabs", "無痕分頁"))
+          .setItems(labels, (d, n) -> {
+            if (tabs.index != n) {
+              tabs.index = n;
+              display();
+            }
+          }).setPositiveButton(tr("New tab", "新分頁"), (d, i) -> add(null)));
+      return;
+    }
     ScrollView scroll = new ScrollView(this);
     LinearLayout list = row(true);
     list.setPadding(dp(16), dp(12), dp(16), dp(8));
@@ -680,8 +874,11 @@ public final class BrowserActivity extends Activity {
                          v
                          -> confirm(tr("Delete saved group?", "刪除已儲存群組？"),
                              () -> {
-                               tabs.saved.remove(group);
-                               tabs.persist();
+                               try {
+                                 tabs.deleteSaved(group);
+                               } catch (Exception e) {
+                                 notice(tr("Could not delete that group.", "未能刪除群組。"));
+                               }
                                dlg.dismiss();
                                tabsDialog();
                              })),
@@ -754,6 +951,10 @@ public final class BrowserActivity extends Activity {
       keyboardOff();
     } else if (browser != null && browser.canGoBack())
       browser.goBack();
+    else if (tabs.active().opener != null)
+      closeChild(tabs.active());
+    else if (secret && leave)
+      finish();
     else if (leave) {
       remember();
       moveTaskToBack(true);
@@ -771,12 +972,13 @@ public final class BrowserActivity extends Activity {
     remember();
     if (browser != null)
       browser.onPause();
+    parents.pause();
     super.onPause();
   }
   @Override
   protected void onResume() {
     super.onResume();
-    if (tabs != null) {
+    if (tabs != null && !secret) {
       try {
         Tabs restored = new Tabs(this);
         tabs.saved.clear();
@@ -787,10 +989,21 @@ public final class BrowserActivity extends Activity {
     }
     if (browser != null)
       browser.onResume();
+    parents.resume();
   }
   @Override
   protected void onDestroy() {
+    if (secret && browser != null) {
+      // This WebView belongs to the dedicated process and its disposable suffix.
+      browser.clearHistory();
+      browser.clearCache(true);
+      WebStorage.getInstance().deleteAllData();
+      CookieManager.getInstance().removeAllCookies(null);
+    }
+    if (audio != null)
+      audio.dispose();
     dispose();
+    parents.clear();
     super.onDestroy();
   }
 }
