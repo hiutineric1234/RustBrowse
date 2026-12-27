@@ -181,7 +181,9 @@ impl App {
         let mut style = self.group_style(&name);
         style.color = self.next_group_color();
         self.set_group_style(style);
+        let old = self.group_style(&self.tabs[i].group);
         self.tabs[i].group = name;
+        self.closed.moved(self.tabs[i].id, &old, &self.tabs);
         self.manual_scroll = false;
         self.set_panel(Panel::Page);
     }
@@ -248,6 +250,15 @@ impl App {
     }
     pub(super) fn close_group(&mut self, g: &str) {
         let space = self.current().space;
+        let Some(first) = self
+            .tabs
+            .iter()
+            .position(|t| t.space == space && t.group == g)
+        else {
+            self.set_panel(Panel::Page);
+            return;
+        };
+        let closed = self.capture_close(first, true);
         let current = self.current().id;
         let tickets: std::collections::HashSet<_> = self
             .tabs
@@ -266,5 +277,6 @@ impl App {
             self.sel = i;
             self.select(i);
         }
+        self.finish_close(closed);
     }
 }

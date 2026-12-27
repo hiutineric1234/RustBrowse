@@ -60,8 +60,11 @@ commands! {
     Search, Settings, "search", "Search engine", "search", A::Show(P::Search), None;
     DefaultBrowser, Settings, "default-browser", "Default browser", "globe", A::DefaultBrowser, None;
     Sites, Settings, "sites", "Home shortcuts", "house", A::Show(P::Sites), None;
+    FindTabs, Tabs, "find-tabs", "Search tabs", "search", A::Show(P::FindTabs), Some(with_shift(0x46));
+    Reopen, Tabs, "reopen", "Reopen last closed", "history", A::Reopen, Some(with_shift(0x54));
     Split, Tabs, "split", "Split view", "split", A::Show(P::Split), Some(with_shift(0x44));
     Spaces, Tabs, "spaces", "Spaces", "spaces", A::Show(P::Spaces), Some(with_shift(0x4a));
+    PreviousSpace, Shortcut, "previous-space", "Previous space", "", A::Organize(crate::state::Organize::PreviousSpace), None;
     NextSpace, Shortcut, "next-space", "Next space", "", A::Organize(crate::state::Organize::NextSpace), None;
     Groups, Tabs, "groups", "Tab groups", "rail", A::Show(P::Groups(false)), Some(ctrl(0x47));
     Library, Library, "library", "Bookmarks", "save", A::Show(P::Library(false)), Some(ctrl(0x42));
@@ -78,6 +81,7 @@ commands! {
     Import, Library, "import", "Import browser data", "import", A::Import, Some(with_shift(0x42));
     History, Library, "history", "Imported history", "history", A::Archive(4), Some(ctrl(0x48));
     Isolated, Playback, "isolated", "Play on the left", "split", A::PlayLeft, None;
+    GameUsage, Playback, "game-usage", "Game usage", "usage", A::Show(P::GameUsage), None;
     TabPlay, Playback, "tab-play", "In-tab profiles", "game", A::Play, None;
     Unpacked, Extensions, "unpacked", "Load unpacked…", "new", A::ChooseExtension, None;
     Manage, Extensions, "manage", "Manage extensions", "puzzle", A::Show(P::Extensions), None;

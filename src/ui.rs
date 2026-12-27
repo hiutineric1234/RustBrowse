@@ -1,13 +1,17 @@
 mod dock;
 mod engines;
+mod finder;
 mod floating;
 mod home;
+mod identity;
 mod menu;
 mod organizer;
 mod panes;
 mod preferences;
 mod rail;
 mod timer;
+mod toolbar;
+mod usage;
 use crate::player::Profile;
 use crate::{
     model::{host, Engine, Mode},
@@ -21,14 +25,14 @@ use windows::Win32::{
 
 pub const FIELD: u32 = 0x121b20;
 pub const FIELD_LIGHT: u32 = 0x202c37;
-const MINT: u32 = 0x9be2c2;
-const SOFT: u32 = 0x8d9c98;
-const SUB: u32 = 0x657570;
-const STROKE: u32 = 0x27302e;
+const MINT: u32 = 0x9aefd1;
+const SOFT: u32 = 0xb5c7ce;
+const SUB: u32 = 0x99acb4;
+const STROKE: u32 = 0x32444b;
 const CARD: u32 = 0x121d23;
-const TINT: u32 = 0x152f25;
+const TINT: u32 = 0x183e34;
 const DEEP: u32 = 0x102219;
-const HOT: u32 = 0x253941;
+const HOT: u32 = 0x2a414b;
 const PEACH: u32 = 0xe5ba92;
 
 impl App {
@@ -49,9 +53,9 @@ impl App {
     fn fg(&self) -> u32 {
         if self.prefs.oled {
             if self.active {
-                0xd5dfda
+                0xf0f6f4
             } else {
-                0x9daea8
+                0xd6e2e2
             }
         } else {
             0xf2f6f4
@@ -113,7 +117,8 @@ impl App {
         if height <= 0 || bounds.right <= 0 {
             return;
         }
-        let mut p = Canvas::new(dc, bounds.right, height, self.scale);
+        let mut p =
+            Canvas::new(dc, bounds.right, height, self.scale).with_text_size(self.prefs.large_text);
         p.fill(bx(0, 0, self.w + 2, self.h + 2), self.bg());
         if !live && self.panel != Panel::Sync {
             let mid = (self.w + self.rail_width()) / 2;
@@ -218,7 +223,8 @@ impl App {
         if live && self.rail_width() > 0 {
             drop(p);
             let wd = (self.rail_width() as f32 * self.scale).round() as i32;
-            let mut tabs = Canvas::new(dc, wd, bounds.bottom, self.scale);
+            let mut tabs = Canvas::new(dc, wd, bounds.bottom, self.scale)
+                .with_text_size(self.prefs.large_text);
             tabs.below(self.header());
             self.rail_ui(&mut tabs);
         }
@@ -260,18 +266,7 @@ impl App {
                 p.glass(groups, 9, surface);
             }
             p.logo(27, 24, 10, surface, MINT);
-            p.text(
-                bx(46, 7, 63, 34),
-                if self.current().group == crate::session::DEFAULT {
-                    "Groups"
-                } else {
-                    &self.current().group
-                },
-                14,
-                true,
-                fg,
-                false,
-            );
+            p.text(bx(46, 7, 63, 34), "Groups", 15, true, fg, false);
             p.icon("down", 119, 24, SOFT);
         }
         p.fill(bx(140, 15, 1, 18), STROKE);
@@ -350,9 +345,9 @@ impl App {
             p.text(
                 bx(rect.x + 39, rect.y, rect.w - 70, rect.h),
                 if self.private {
-                    "Incognito  /  New tab"
+                    "Incognito  ·  Search or enter a web address"
                 } else {
-                    "Sable  /  New tab"
+                    "Search or enter a web address"
                 },
                 14,
                 false,
@@ -1337,6 +1332,35 @@ impl App {
 }
 
 impl App {
+    fn usage_button(&mut self, p: &mut Canvas, r: Area) {
+        let open = self.panel == Panel::GameUsage;
+        let action = Action::Show(Panel::GameUsage);
+        if r.w < 86 {
+            self.icon_button(p, r, "usage", action, open);
+            return;
+        }
+        let hot = self.target(r, action);
+        p.glass(
+            r,
+            10,
+            if hot {
+                HOT
+            } else if open {
+                TINT
+            } else {
+                self.field()
+            },
+        );
+        p.icon("usage", r.x + 19, r.cy(), MINT);
+        p.text(
+            bx(r.x + 35, r.y, r.w - 38, r.h),
+            if r.w >= 126 { "CPU / RAM" } else { "Usage" },
+            14,
+            true,
+            self.fg(),
+            false,
+        );
+    }
     fn play_header(&mut self, p: &mut Canvas) {
         let w = self.w;
         let fg = self.fg();
@@ -1369,7 +1393,7 @@ impl App {
         if !resting {
             self.icon_button(p, bx(141, 10, 38, 40), "back", Action::Back, false);
             self.icon_button(p, bx(181, 10, 38, 40), "reload", Action::Reload, false);
-            let a = bx(227, 10, w - 399, 40);
+            let a = self.play_address();
             let hot = self.target(a, Action::PlaceEdit(true));
             p.field(
                 a,
@@ -1391,7 +1415,7 @@ impl App {
             self.icon_button(p, bx(w - 48, 10, 38, 40), "full", Action::Full, false);
         } else {
             p.text(
-                bx(158, 10, w - 359, 40),
+                bx(158, 10, w - 348 - self.play_usage_width(), 40),
                 &host(&self.current().url),
                 14,
                 false,
@@ -1400,6 +1424,8 @@ impl App {
             );
             self.icon_button(p, bx(w - 48, 10, 38, 40), "house", Action::Home, false);
         }
+        let usage_width = self.play_usage_width();
+        self.usage_button(p, bx(w - 167 - usage_width, 11, usage_width, 38));
         let choice = bx(w - 159, 11, 103, 38);
         let hover = self.target(choice, Action::Show(Panel::Profiles));
         p.glass(

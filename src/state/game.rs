@@ -7,6 +7,7 @@ use std::process::{Child, Command};
 use windows::{core::PWSTR, Win32::System::Threading::*};
 
 pub const MESSAGE: u32 = WM_APP + 76;
+pub const USAGE_REPORT: u32 = WM_APP + 78;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(usize)]
 pub enum Signal {
@@ -23,6 +24,7 @@ pub enum Signal {
     Refused,
     Standalone,
     ReloadOptions,
+    Usage,
 }
 impl Signal {
     pub fn from_word(value: usize) -> Option<Self> {
@@ -41,6 +43,7 @@ impl Signal {
             Refused,
             Standalone,
             ReloadOptions,
+            Usage,
         ]
         .get(value)
         .copied()
@@ -106,7 +109,7 @@ impl Peer {
         }
         pid == self.pid
     }
-    fn send(self, from: HWND, signal: Signal) -> bool {
+    pub(super) fn send(self, from: HWND, signal: Signal) -> bool {
         self.alive()
             && unsafe {
                 PostMessageW(
@@ -215,7 +218,7 @@ impl Bridge {
     pub fn opening(&self) -> bool {
         self.pending.is_some() || self.attach.is_some()
     }
-    fn existing(&self) -> Option<Peer> {
+    pub(super) fn existing(&self) -> Option<Peer> {
         if let Some(peer) = self.peer.filter(|p| p.alive()) {
             return Some(peer);
         }
@@ -752,12 +755,30 @@ impl App {
         if self.private {
             return;
         }
+        if signal == Usage {
+            if self.isolated {
+                if let Some(peer) = Peer::check(other, false, self.game.test) {
+                    let report = self.play_report();
+                    let word = usage::pack(report, self.player.as_ref().map(|p| p.mode));
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(peer.hwnd),
+                            USAGE_REPORT,
+                            WPARAM(word),
+                            LPARAM(self.hwnd.0 as isize),
+                        );
+                    }
+                }
+            }
+            return;
+        }
         if signal == ReloadOptions {
             // Only a notification, never accept settings bytes over IPC.
             if Peer::check(other, !self.isolated, self.game.test).is_none() {
                 return;
             }
             if self.isolated {
+                self.prefs.read_play_appearance(&self.base);
                 if let Some(player) = &mut self.player {
                     if let Err(e) = player.reload_options(&self.base) {
                         self.notice(e);

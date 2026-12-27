@@ -9,6 +9,7 @@ pub enum Organize {
     Pin,
     Switch(u32),
     NextSpace,
+    PreviousSpace,
     Move(u32),
     Color(u8),
     SaveSpace,
@@ -38,7 +39,11 @@ impl Panel {
     pub fn has_name_field(&self) -> bool {
         matches!(
             self,
-            Self::Groups(false) | Self::TabGroups | Self::EditSpace(_) | Self::EditGroup(_)
+            Self::FindTabs
+                | Self::Groups(false)
+                | Self::TabGroups
+                | Self::EditSpace(_)
+                | Self::EditGroup(_)
         )
     }
 }
@@ -53,6 +58,21 @@ impl App {
             return Some(self.sel);
         };
         self.rail_index(id)
+    }
+    pub(crate) fn space_index(&self) -> usize {
+        self.spaces
+            .iter()
+            .position(|s| s.id == self.current().space)
+            .unwrap_or(0)
+    }
+    /// One source of truth for arrow actions and the destination in their tooltip.
+    pub(crate) fn adjacent_space(&self, previous: bool) -> Option<&Space> {
+        let n = self.spaces.len();
+        if n < 2 {
+            return None;
+        }
+        let offset = if previous { n - 1 } else { 1 };
+        self.spaces.get((self.space_index() + offset) % n)
     }
     pub fn current_space(&self) -> &Space {
         self.spaces
@@ -97,11 +117,15 @@ impl App {
                     .map_or("", |s| s.name.as_str()),
                 "Space name",
             ),
+            Panel::FindTabs => ("", "Search open tabs"),
             Panel::EditGroup(ref name) => (name.as_deref().unwrap_or(""), "Group name"),
             _ => ("", "New group name"),
         };
         edit::set(hwnd, value, hint);
-        if matches!(self.panel, Panel::EditSpace(_) | Panel::EditGroup(_)) {
+        if matches!(
+            self.panel,
+            Panel::EditSpace(_) | Panel::EditGroup(_) | Panel::FindTabs
+        ) {
             unsafe {
                 let _ = SetFocus(Some(hwnd));
             }
@@ -109,7 +133,7 @@ impl App {
         }
     }
     pub(super) fn read_name(&self) -> Option<String> {
-        if !self.panel.has_name_field() {
+        if !self.panel.has_name_field() || self.panel == Panel::FindTabs {
             return None;
         }
         session::group_name(&edit::submitted_text(self.popup.as_ref()?.entry?)?)
@@ -138,13 +162,10 @@ impl App {
                 self.set_panel(Panel::Page);
             }
             Switch(id) => self.switch_space(id),
-            NextSpace => {
-                let current = self
-                    .spaces
-                    .iter()
-                    .position(|s| s.id == self.current().space)
-                    .unwrap_or(0);
-                self.switch_space(self.spaces[(current + 1) % self.spaces.len()].id);
+            NextSpace | PreviousSpace => {
+                if let Some(space) = self.adjacent_space(op == PreviousSpace) {
+                    self.switch_space(space.id);
+                }
             }
             Move(space) => {
                 let Some(i) = self.target_tab() else { return };
@@ -170,6 +191,8 @@ impl App {
                     style.collapsed = false;
                     self.set_group_style(style);
                 }
+                self.closed
+                    .moved(self.tabs[i].id, &self.group_style(&group), &self.tabs);
                 self.tabs[i].space = space;
                 self.tabs[i].last_in_space = !self
                     .tabs
@@ -281,6 +304,7 @@ impl App {
             return;
         }
         self.spaces.retain(|s| s.id != id);
+        self.closed.move_space(id, to);
         merge_space(&mut self.tabs, &mut self.group_styles, id, to);
         self.remember_tab();
         self.set_panel(Panel::Page);

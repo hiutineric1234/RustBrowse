@@ -225,7 +225,16 @@ impl App {
         Rail::build(&self.tabs, self.sel, &self.group_styles)
     }
     pub(super) fn reorder(&mut self, change: Reorder) {
+        let anchor = match change.source {
+            Source::Tab(id) if self.can_reopen() => self
+                .rail_index(id)
+                .map(|i| (id, self.group_style(&self.tabs[i].group))),
+            _ => None,
+        };
         if let Some(name) = self.rail().relocate(&mut self.tabs, &mut self.sel, &change) {
+            if let Some((id, old)) = anchor.filter(|(_, g)| g.name != name) {
+                self.closed.moved(id, &old, &self.tabs);
+            }
             self.expand_group(&name);
             self.hover = None;
             self.pressed = None;

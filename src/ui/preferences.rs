@@ -18,7 +18,8 @@ impl App {
             (bounds.right as f32 / scale).round() as i32,
             (bounds.bottom as f32 / scale).round() as i32,
         );
-        let mut p = Canvas::new(dc, bounds.right, bounds.bottom, scale);
+        let mut p = Canvas::new(dc, bounds.right, bounds.bottom, scale)
+            .with_text_size(self.prefs.large_text);
         std::mem::swap(&mut self.hits, &mut win.hits);
         std::mem::swap(&mut self.hover, &mut win.hover);
         self.hits.clear();
@@ -152,6 +153,18 @@ impl App {
             }
             Section::Appearance => vec![
                 (
+                    "Larger browser text",
+                    "Enlarge labels without zooming websites.",
+                    on(self.prefs.large_text),
+                    A::ToggleTextSize,
+                ),
+                (
+                    "Show tool names",
+                    "Show text beside icons when space allows.",
+                    on(self.prefs.tool_names),
+                    A::ToggleToolNames,
+                ),
+                (
                     "OLED mode",
                     "Use black surfaces in Sable and request dark websites.",
                     on(self.prefs.oled),
@@ -259,7 +272,9 @@ impl App {
         if win.section == Section::Play {
             self.timer_button(p, bx(x + w - 139, 17, 139, 36));
         }
-        let step = if win.section == Section::Play {
+        let step = if win.section == Section::Appearance {
+            ((r.h - 93) / 6).clamp(58, 80)
+        } else if win.section == Section::Play {
             ((r.h - 98) / 5).clamp(61, 81)
         } else {
             84
@@ -290,7 +305,7 @@ impl App {
                 desc,
                 13,
                 false,
-                0xa7b9ba,
+                SOFT,
                 false,
             );
             let kind = if label == "On" { 2 } else { 0 };

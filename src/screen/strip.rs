@@ -8,6 +8,7 @@ pub(super) enum Button {
     Drag,
     Mode(Profile),
     Timer,
+    Usage,
     Settings,
     Full,
     Exit,
@@ -18,25 +19,47 @@ impl Button {
             Self::Drag => None,
             Self::Mode(mode) => Some(Action::SetProfile(mode)),
             Self::Timer => Some(Action::Timer(crate::player::TimerCommand::Open)),
+            Self::Usage => Some(Action::Show(Panel::GameUsage)),
             Self::Settings => Some(Action::Show(Panel::Profiles)),
             Self::Full => Some(Action::Full),
             Self::Exit => Some(Action::ExitPanel),
         }
     }
 }
-const GAME_WIDTH: i32 = 648;
+const GAME_WIDTH: i32 = 687;
+const ICON_WIDTH: i32 = 36;
+const LABELED: [i32; 3] = [94, 98, 112];
+const WIDE: i32 = GAME_WIDTH + LABELED[0] + LABELED[1] + LABELED[2] - 3 * ICON_WIDTH;
 const WIDTH: i32 = 460;
 pub(super) const HEIGHT: i32 = 48;
 
 #[derive(Default)]
 pub(super) struct Strip {
-    pub(super) mode: Option<Profile>,
+    mode: Option<Profile>,
+    named: bool,
+    large_text: bool,
     pub(super) hot: Option<Button>,
     pub(super) down: Option<Button>,
 }
 impl Strip {
+    pub(super) fn configure(
+        &mut self,
+        width: i32,
+        mode: Option<Profile>,
+        prefs: &model::Prefs,
+    ) -> bool {
+        let named = mode.is_some() && prefs.tool_names && width >= WIDE + 20;
+        let changed =
+            self.mode != mode || named != self.named || self.large_text != prefs.large_text;
+        self.mode = mode;
+        self.named = named;
+        self.large_text = prefs.large_text;
+        changed
+    }
     pub(super) fn width(&self) -> i32 {
-        if self.mode.is_some() {
+        if self.named {
+            WIDE
+        } else if self.mode.is_some() {
             GAME_WIDTH
         } else {
             WIDTH
@@ -49,14 +72,18 @@ impl Strip {
                 (bx(186, 7, 78, 34), Mode(Profile::Focus)),
                 (bx(267, 7, 67, 34), Mode(Profile::Afk)),
                 (bx(337, 7, 73, 34), Mode(Profile::Pause)),
-                (bx(415, 7, 36, 34), Timer),
-                (bx(454, 7, 36, 34), Settings),
-                (bx(535, 7, 105, 34), Exit),
             ];
+            let mut x = 415;
+            let widths = if self.named { LABELED } else { [ICON_WIDTH; 3] };
+            for (button, w) in [Timer, Usage, Settings].into_iter().zip(widths) {
+                items.push((bx(x, 7, w, 34), button));
+                x += w + 3;
+            }
             if borderless {
                 items.push((bx(0, 0, 182, HEIGHT), Drag));
-                items.push((bx(493, 7, 36, 34), Full));
+                items.push((bx(x, 7, ICON_WIDTH, 34), Full));
             }
+            items.push((bx(x + ICON_WIDTH + 6, 7, 105, 34), Exit));
             items
         } else if borderless {
             vec![(bx(0, 0, 268, HEIGHT), Drag), (bx(270, 7, 182, 34), Exit)]
@@ -123,22 +150,27 @@ impl Strip {
                         true,
                     );
                 }
-                Button::Timer | Button::Settings | Button::Full => {
+                Button::Timer | Button::Usage | Button::Settings | Button::Full => {
                     if hot {
                         p.glass(r, 10, 0x30454e);
                     }
-                    p.icon(
-                        if button == Button::Timer {
-                            "timer"
-                        } else if button == Button::Full {
-                            "full"
-                        } else {
-                            "more"
-                        },
-                        r.mid(),
-                        r.cy(),
-                        0xc5d6da,
-                    );
+                    let (icon, label) = match button {
+                        Button::Timer => ("timer", "Timer"),
+                        Button::Usage => ("usage", "Usage"),
+                        Button::Settings => ("settings", "Settings"),
+                        _ => ("full", ""),
+                    };
+                    p.icon(icon, r.x + 18, r.cy(), 0xc5d6da);
+                    if r.w > ICON_WIDTH {
+                        p.text(
+                            bx(r.x + 34, r.y, r.w - 36, r.h),
+                            label,
+                            13,
+                            true,
+                            0xe7eef0,
+                            false,
+                        );
+                    }
                 }
                 Button::Exit => {
                     p.glass(r, 10, if hot { 0x315849 } else { 0x203c34 });
@@ -179,7 +211,8 @@ pub(super) unsafe extern "system" fn procedure(
             if GetClientRect(hwnd, &mut r).is_ok() && r.right > 0 && r.bottom > 0 {
                 let scale = GetDpiForWindow(hwnd) as f32 / 96.;
                 current(hwnd, |s| {
-                    let mut p = Canvas::new(dc, r.right, r.bottom, scale);
+                    let mut p = Canvas::new(dc, r.right, r.bottom, scale)
+                        .with_text_size(s.strip.large_text);
                     s.strip.paint(&mut p, s.borderless, &s.origin);
                 });
             }
@@ -264,4 +297,36 @@ pub(super) unsafe extern "system" fn procedure(
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_controls_fit_and_keep_the_same_hit_targets_with_and_without_names() {
+        let mut strip = Strip::default();
+        for tool_names in [true, false] {
+            let prefs = model::Prefs {
+                tool_names,
+                ..Default::default()
+            };
+            for width in [710, WIDE + 19, WIDE + 20, 1440] {
+                strip.configure(width, Some(Profile::Focus), &prefs);
+                assert_eq!(strip.named, tool_names && width >= WIDE + 20);
+                assert!(strip.width() <= width);
+                for borderless in [false, true] {
+                    let mut items = strip.buttons(borderless);
+                    items.sort_by_key(|(r, _)| r.x);
+                    let mut edge = 0;
+                    for (r, button) in items {
+                        assert!(r.x >= edge && r.w >= 34 && r.h >= 32);
+                        assert_eq!(strip.hit(borderless, r.mid(), r.cy()), Some(button));
+                        edge = r.x + r.w;
+                    }
+                    assert_eq!(edge + 8, strip.width());
+                }
+            }
+        }
+    }
 }

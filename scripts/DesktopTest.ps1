@@ -17,6 +17,12 @@ if (Get-ChildItem -Path "test-results/profile-$incognito/incognito-*" -Directory
 & ./target/debug/sable.exe --sable-probe --windows-only | Out-Null
 if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/windows.log).LastWriteTime -lt $start -or (Get-Content test-results/windows.log -Tail 1) -notlike '* PASS'){Get-Content test-results/windows.log; throw 'Browser popup or long redirect test failed'}
 Get-Content test-results/windows.log
+& ./target/debug/sable.exe --sable-probe --usage-only | Out-Null
+if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/usage.log).LastWriteTime -lt $start -or (Get-Content test-results/usage.log -Tail 1) -notlike '* PASS'){Get-Content test-results/usage.log; throw 'Inline game usage failed'}
+Get-Content test-results/usage.log
+& ./target/debug/sable.exe --sable-probe --finder-only | Out-Null
+if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/finder.log).LastWriteTime -lt $start -or (Get-Content test-results/finder.log -Tail 1) -notlike '* PASS'){Get-Content test-results/finder.log; throw 'Tab search or close recovery failed'}
+Get-Content test-results/finder.log
 & ./target/debug/sable.exe --sable-probe --groups-only | Out-Null
 if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/groups.log).LastWriteTime -lt $start -or (Get-Content test-results/groups.log -Tail 1) -notlike '* PASS'){Get-Content test-results/groups.log; throw 'Tab grouping or drag failed'}
 Get-Content test-results/groups.log

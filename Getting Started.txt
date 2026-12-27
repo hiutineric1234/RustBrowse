@@ -1,4 +1,4 @@
-Sable 0.5.0  |  Windows x64
+Sable 0.6.0  |  Windows x64
 ==========================
 
 繁體中文
@@ -27,7 +27,9 @@ Sable 0.5.0  |  Windows x64
 • 撳 ••• → Settings 開獨立設定視窗。General 可以揀搜尋器，預設係 Google。
   要設為預設瀏覽器，先將整個資料夾放喺固定位置，再撳 Default browser 旁邊嘅
   Windows，喺系統設定為 HTTP 同 HTTPS 揀 Sable。搬動程式後要再登記。
-• Appearance 可改 OLED、收窄直排分頁同 Expand on hover。收窄之後，滑鼠移入左邊
+• Appearance 預設開啟 Larger browser text 同 Show tool names。想用細字或收起工具名稱，
+  可以分開關閉。網頁縮放比例保持不變。睇唔明圖示可將滑鼠停喺上面睇提示。
+• Appearance 亦可改 OLED、收窄直排分頁同 Expand on hover。收窄之後，滑鼠移入分頁列表
   會展開標題，移走就收返，網頁闊度保持不變。首頁 Add site 加網站，Edit sites 改名同排序。
 • Toolbar 可釘選工具，亦可以喺 ••• 各分類撳圖釘。Shortcuts 撳功能後直接按新組合鍵。
   Esc 取消，Delete 清除，Reset 還原一項。冇快速鍵嘅功能一樣撳得。以下係預設按鍵。
@@ -38,8 +40,14 @@ Sable 0.5.0  |  Windows x64
   拖到上下邊緣會自動捲動。按 Esc 或喺左邊欄外放手就會取消。
 • 撳組名收合或展開，拖組名可以成組搬。組名旁邊 + 會喺組內開新分頁，••• 可以改名、
   改顏色、儲存副本或關閉。Ungroup 會保留所有分頁。Ctrl+T 開未分組分頁。
-• Ctrl+G 揀群組，Ctrl+S 儲存成組網址，Saved groups 開副本。左下角 Personal 或
-  Ctrl+Shift+J 切換 Space。每個 Space 都會記住群組、分頁同分割位置，共用普通登入資料。
+• Ctrl+G 揀群組，Ctrl+S 儲存成組網址，Saved groups 開副本。
+• 左下角 Space 名兩邊嘅 ‹ › 直接切換上一個／下一個 Space，去到尾會循環。
+  撳中間個名或 Ctrl+Shift+J 開清單，撳名稱切換，Move tab 先會搬分頁。+ 新增 Space。
+  每個 Space 都會記住群組、分頁同分割位置，共用普通登入資料。收窄側欄後箭嘴仍然可用。
+• 撳頂部放大鏡旁邊嘅分頁數目或 Ctrl+Shift+F，跨 Space 搜尋分頁。可混合輸入網站、
+  標題、群組同 Space 名。上下鍵揀選，Enter 切換，Esc 取消。無痕視窗只會搜尋無痕分頁。
+• 誤關分頁或整組可以按 Ctrl+Shift+T，或者 Menu → Tabs and spaces → Reopen。
+  只適用於今次普通視窗嘅可還原網址。關閉瀏覽器後記錄會清空，表格同播放進度未必保留。
 • 撳 New tab 旁邊嘅分割掣或 Ctrl+Shift+D，揀 Add right 或 Add below，再揀已有分頁
   或 New pane，最多四格。拖分隔線調較大小，格頂 × 只移走嗰格。Exit split 退出分割。
   普通分頁重開時會還原網址同分割比例，先載入畫面上嘅分頁，表格同播放進度未必保留。
@@ -58,6 +66,9 @@ Sable 0.5.0  |  Windows x64
   Settings → Play window 可改 CPU 上限、Auto AFK、靜音同全螢幕。Auto 會為獨立遊戲
   設前景 75%、背景 25%、AFK 同 Pause 10% 嘅 CPU 上限，亦可手動揀 75%、50%、
   25% 或 Off。顯示卡同記憶體仍然共用。AFK 或 Pause 期間遊戲可能會斷線。
+• Menu → Play and media → Game usage 睇每個遊戲嘅 CPU 同記憶體用量。
+  遊戲視窗亦可以撳 CPU / RAM 或波形圖示。面板顯示期間每兩秒更新。獨立 Play 包括遊戲
+  視窗同 Chromium 程序，In tab 只計網頁渲染程序。Shared 包括共用程序嘅其他分頁。
 • Keep screen on 預設開啟。Focus 顯示遊戲時，Windows 會收到保持亮屏同避免閒置睡眠嘅
   請求。最小化、隱藏、AFK、Pause 或離開 Play 會釋放請求。想關閉，喺遊戲設定或
   Settings → Play window 撳 Keep screen on。手動睡眠仍然生效，系統電源計劃唔會改。
@@ -106,7 +117,9 @@ Everyday controls
   Google is the default. Keep the extracted folder in a stable location. To use Sable for web
   links, click Windows beside Default browser. Choose Sable for HTTP and HTTPS in Windows.
   Repeat this step if you move the executable.
-• Appearance controls OLED and compact tabs. Move over the narrow rail to see titles and
+• Appearance starts with Larger browser text and Show tool names on. Turn either off
+  independently. Page zoom stays the same. Hover over a toolbar icon to see its name.
+• Appearance also controls OLED and compact tabs. Hover over compact tabs to see titles and
   away to collapse it. Turn off Expand on hover if you prefer icons alone.
 • Use Toolbar or a pin in a menu category to keep tools handy. Under Shortcuts, click a command
   and press the new keys. Esc cancels, Delete clears and Reset restores one command.
@@ -121,8 +134,17 @@ Everyday controls
   Use the heading's ••• to rename, recolor, save a copy, ungroup or close the group.
   Ungroup keeps every tab open. Ctrl+T opens an ungrouped tab.
 • Ctrl+G opens the group switcher. Ctrl+S saves the group's web addresses. Open Saved
-  groups for a copy. Click Personal or press Ctrl+Shift+J to manage Spaces. Each remembers
-  its groups, selection and split. Regular Spaces share sign-in data.
+  groups for a copy.
+• Click ‹ or › beside the space name at bottom left to switch in either direction. These
+  buttons wrap around and stay available in the compact sidebar. Click the name or press
+  Ctrl+Shift+J for the full list. Select a name to switch, Move tab to send a tab, or + to
+  add a space. Each remembers its groups, selection and split. Regular spaces share sign-ins.
+• Click the magnifying glass with the tab count or press Ctrl+Shift+F to find a tab across
+  spaces. Combine words from its address, title, group and space. Use ↑ or ↓ to select,
+  Enter to switch and Esc to cancel. Incognito searches only its own tabs.
+• Ctrl+Shift+T or Menu → Tabs and spaces → Reopen restores a recently closed tab or group.
+  Only eligible addresses from this regular window can be recovered. The list clears on exit.
+  Forms and playback can reset.
 • Use the split button beside New tab or press Ctrl+Shift+D. Pick Add right or Add below and
   choose an existing tab or New pane. Drag dividers to resize up to four panes. The pane's ×
   keeps its tab open. Exit split returns to one page. On restart, Sable restores addresses
@@ -150,6 +172,10 @@ Everyday controls
 • Keep screen on is enabled by default for visible games in Focus. Minimize or hide the
   game, enter AFK or Pause, or leave Play to release the request. The profile controls
   and Settings → Play window can turn it off. Manual sleep and the power plan stay intact.
+• Open Menu → Play and media → Game usage or click CPU / RAM or the waveform in Play.
+  The panel updates every two seconds while visible. Dedicated includes the Play window
+  and Chromium processes. In tab shows renderer use only. Shared includes other tabs using
+  the same process. Wait for a second reading for CPU.
 • Choose Focus → AFK timer in Play or use the stopwatch on the top strip or in a split.
   Choose 5m, 15m, 30m or 1h, or use + / − for hours, minutes and seconds. Start AFK
   hides the game immediately. When time runs out, Focus resumes and the alert plays.

@@ -14,26 +14,95 @@ impl App {
         accent(self.current_space().color)
     }
     pub(super) fn spaces_button(&mut self, p: &mut Canvas, r: Area, narrow: bool) {
-        let hot = self.target(r, Action::Show(Panel::Spaces));
         let ink = self.space_ink();
-        p.glass(r, 10, if hot { HOT } else { self.field() });
-        p.icon("spaces", r.x + 19, r.cy(), ink);
-        if !narrow {
+        let count = self.spaces.len();
+        let enabled = count > 1;
+        let right = r.x + r.w;
+        let (prev, label, next) = if narrow {
+            (
+                bx(r.x, r.y + 33, 25, 27),
+                bx(r.x, r.y, r.w, 32),
+                bx(r.x + 25, r.y + 33, 25, 27),
+            )
+        } else {
+            (
+                bx(r.x + 2, r.y + 3, 30, r.h - 6),
+                bx(r.x + 32, r.y + 2, r.w - 98, r.h - 4),
+                bx(right - 66, r.y + 3, 30, r.h - 6),
+            )
+        };
+        p.glass(r, 11, self.field());
+        let hot = self.target(label, Action::Show(Panel::Spaces));
+        if hot || self.panel == Panel::Spaces {
+            p.glass(label, 8, if hot { HOT } else { TINT });
+        }
+        if narrow {
+            if enabled && count < 100 {
+                p.icon("spaces", label.x + 14, label.cy(), ink);
+                p.text(
+                    bx(label.x + 24, label.y, label.w - 25, label.h),
+                    &(self.space_index() + 1).to_string(),
+                    13,
+                    true,
+                    ink,
+                    true,
+                );
+            } else {
+                p.icon("spaces", label.mid(), label.cy(), ink);
+            }
+        } else {
+            p.icon("spaces", label.x + 14, label.cy(), ink);
             p.text(
-                bx(r.x + 38, r.y, r.w - 74, r.h),
+                bx(label.x + 29, label.y + 2, label.w - 30, 17),
+                &format!("Space {} / {count}", self.space_index() + 1),
+                12,
+                false,
+                SOFT,
+                false,
+            );
+            p.text(
+                bx(label.x + 29, label.y + 18, label.w - 30, 25),
                 &self.current_space().name,
-                14,
+                15,
                 true,
                 ink,
                 false,
             );
+            p.fill(bx(right - 35, r.y + 10, 1, r.h - 20), STROKE);
             self.icon_button(
                 p,
-                bx(r.x + r.w - 34, r.y + 3, 31, 32),
+                bx(right - 33, r.y + 5, 31, r.h - 10),
                 "new",
                 Action::Show(Panel::EditSpace(None)),
                 false,
             );
+        }
+        for (area, icon, cmd) in [
+            (prev, "prev", O::PreviousSpace),
+            (next, "next-space", O::NextSpace),
+        ] {
+            if enabled {
+                let hot = self.target(area, Action::Organize(cmd));
+                let tile = bx(
+                    area.x + 1,
+                    area.cy() - area.h.min(32) / 2 + 1,
+                    area.w - 2,
+                    area.h.min(32) - 2,
+                );
+                p.rounded(
+                    tile,
+                    7,
+                    crate::paint::mix(0x10191f, ink, if hot { 75 } else { 28 }),
+                );
+                p.icon(
+                    icon,
+                    area.mid(),
+                    area.cy(),
+                    if hot { self.fg() } else { ink },
+                );
+            } else {
+                p.icon(icon, area.mid(), area.cy(), 0x526164);
+            }
         }
     }
     fn list_top(&self) -> i32 {
@@ -61,6 +130,7 @@ impl App {
     }
     pub(crate) fn name_field(&self, w: i32) -> Option<Area> {
         match self.panel {
+            Panel::FindTabs => Some(bx(40, 46, w - 82, 42)),
             Panel::Groups(false) | Panel::TabGroups => Some(bx(14, 98, w - 156, 39)),
             Panel::EditSpace(_) | Panel::EditGroup(_) => Some(bx(17, 56, w - 34, 42)),
             _ => None,
@@ -497,10 +567,22 @@ impl App {
                 (n, format!("Open a copy in {}", self.current_space().name))
             }
             _ => {
-                let label = subject
-                    .map(|i| format!("Move  ·  {}", self.tabs[i].title))
-                    .unwrap_or_default();
-                p.text(bx(17, 55, w - 172, 42), &label, 13, false, SOFT, false);
+                if let Some(i) = subject.filter(|&i| i != self.sel) {
+                    let label = format!(
+                        "Move  ·  {}",
+                        crate::state::finder::title(&self.tabs[i].title)
+                    );
+                    p.text(bx(17, 55, w - 172, 42), &label, 13, false, SOFT, false);
+                } else {
+                    p.text(
+                        bx(17, 55, w - 172, 42),
+                        "Switch space",
+                        15,
+                        true,
+                        self.fg(),
+                        false,
+                    );
+                }
                 self.btn(
                     p,
                     bx(w - 142, 58, 127, 35),

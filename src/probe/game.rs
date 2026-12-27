@@ -23,6 +23,8 @@ struct Status {
     paused: bool,
     afk: bool,
     options: bool,
+    usage_ready: bool,
+    measuring: bool,
     timer_editor: Option<u32>,
     timer_running: bool,
     cues: usize,
@@ -60,6 +62,7 @@ pub fn sample(a: &App, phase: u32) {
         Action::Timer(player::TimerCommand::Preset(0)),
         Action::Timer(player::TimerCommand::Step(player::Part::Seconds, 1)),
         Action::Timer(player::TimerCommand::Save),
+        Action::Show(Panel::GameUsage),
     ];
     let hits = buttons
         .iter()
@@ -99,6 +102,8 @@ pub fn sample(a: &App, phase: u32) {
         paused: page.check_profile(false, true, true, true),
         afk: page.check_profile(false, true, true, false),
         options: a.panel == Panel::Profiles,
+        usage_ready: usage::ready(a, 1),
+        measuring: a.usage.next.is_some(),
         timer_editor: match a.panel {
             Panel::AfkTimer(draft) => Some(draft.seconds),
             _ => None,
@@ -133,6 +138,13 @@ pub fn sample(a: &App, phase: u32) {
     if phase == 371 && m.running && a.timer_badge_until.is_some() {
         unsafe {
             capture(a.hwnd, Path::new("test-results/dock-timer-done.bmp"));
+        }
+    }
+    if phase == 385 && m.usage_ready {
+        if let Some(p) = &a.popup {
+            unsafe {
+                capture(p.hwnd, Path::new("test-results/game-usage-dock.bmp"));
+            }
         }
     }
     if phase == 343 && m.options {
@@ -306,6 +318,38 @@ impl Probe {
                     return;
                 }
                 self.baseline = status.ticket;
+                event(Action::Show(Panel::GameUsage));
+                self.advance(
+                    382,
+                    "Read the separate Play window through its verified peer",
+                );
+            }
+            382 if status.running
+                && normal()
+                && usage::ready(a, 1)
+                && status.ticket == self.baseline =>
+            {
+                usage::log_readings(a, &mut self.log);
+                if a.usage.rows[0].target != state::usage::Target::Play
+                    || a.usage.rows[0].mode != Some(player::Profile::Focus)
+                    || status.measuring
+                {
+                    self.end(
+                        a,
+                        "FAIL separate Play accounting or sleeping source counted twice",
+                    );
+                    return;
+                }
+                self.snap(a, "game-usage-peer");
+                if self.click_popup(a, Action::ExitPanel) {
+                    self.advance(383, "Dismiss the remote reading without activating Play");
+                }
+            }
+            383 if a.panel == Panel::Page
+                && a.usage.next.is_none()
+                && status.running
+                && normal() =>
+            {
                 event(Action::Show(Panel::Split));
                 self.advance(334, "Independent processes verified. Open Split");
             }
@@ -358,6 +402,30 @@ impl Probe {
                         &[(left, file), (right, a.base.join("normal.png"))],
                     );
                 }
+                self.click_game(
+                    a,
+                    &status,
+                    10,
+                    385,
+                    "Read live usage from the docked Play pane",
+                );
+            }
+            385 if status.usage_ready
+                && status.dock
+                && status.running
+                && status.screen
+                && normal()
+                && aligned() =>
+            {
+                self.click_game(
+                    a,
+                    &status,
+                    10,
+                    386,
+                    "Close usage and stop sampling in the docked process",
+                );
+            }
+            386 if !status.measuring && status.dock && status.running && normal() && aligned() => {
                 self.click_game(a, &status, 1, 338, "Click AFK on the game side");
             }
             338 if status.afk && status.job == Some(10) && normal() => {

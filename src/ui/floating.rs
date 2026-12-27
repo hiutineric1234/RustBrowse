@@ -14,7 +14,11 @@ impl App {
             Action::ExitPanel,
             false,
         );
-        if self.panel == Panel::Split {
+        if self.panel == Panel::FindTabs {
+            self.finder_ui(p, width, height);
+        } else if self.panel == Panel::GameUsage {
+            self.usage_ui(p, width, height);
+        } else if self.panel == Panel::Split {
             self.split_menu(p, width, height);
         } else if self.panel.organizer() {
             self.organizer_ui(p, width, height);

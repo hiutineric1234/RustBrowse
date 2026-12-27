@@ -27,6 +27,8 @@ impl Panel {
             || matches!(
                 self,
                 Self::Split
+                    | Self::FindTabs
+                    | Self::GameUsage
                     | Self::Tools
                     | Self::Category(_)
                     | Self::Addons
@@ -67,7 +69,7 @@ impl Drop for Popup {
     }
 }
 impl Popup {
-    fn name_entry(&mut self, field: Option<Area>, oled: bool) {
+    fn name_entry(&mut self, field: Option<Area>, oled: bool, large: bool) {
         unsafe {
             let Some(field) = field else {
                 if let Some(entry) = self.entry {
@@ -94,14 +96,14 @@ impl Popup {
                 ) else {
                     return;
                 };
-                if edit::install(entry).is_err() {
+                if edit::install(entry, true).is_err() {
                     let _ = DestroyWindow(entry);
                     return;
                 }
                 self.entry = Some(entry);
                 entry
             };
-            let size = (15.0 * self.scale).round() as i32;
+            let size = (if large { 17.0 } else { 15.0 } * self.scale).round() as i32;
             if self.font_size != size {
                 let font = paint::font(size, false);
                 SendMessageW(
@@ -212,6 +214,9 @@ impl Popup {
             }
         }
         self.refresh();
+    }
+    pub(crate) fn hint_target(&self, lp: LPARAM) -> Option<(RECT, &Action)> {
+        hints::hit(&self.hits, self.scale, lp)
     }
     fn input(&mut self, owner: HWND, msg: u32, lp: LPARAM) {
         let x = (lp.0 as i16 as f32 / self.scale) as i32;
@@ -338,12 +343,12 @@ impl App {
             let area = bx(
                 0,
                 self.header(),
-                (self.w / 5).clamp(215, 240),
+                self.expanded_rail_width(),
                 self.h - self.header(),
             );
             if let Some(pop) = self.popup.as_mut() {
                 pop.rail = true;
-                pop.name_entry(None, self.prefs.oled);
+                pop.name_entry(None, self.prefs.oled, self.prefs.large_text);
                 pop.position(area, self.scale, true);
                 unsafe {
                     let mut cursor = POINT::default();
@@ -360,14 +365,20 @@ impl App {
             }
             return;
         }
-        let top =
-            if self.panel.engine_menu() || self.panel.organizer() || self.panel == Panel::Split {
-                state::TOP + 5
-            } else {
-                self.header() + 7
-            };
+        let top = if self.panel == Panel::GameUsage {
+            self.usage_top()
+        } else if self.panel.engine_menu()
+            || self.panel.organizer()
+            || matches!(self.panel, Panel::Split | Panel::FindTabs)
+        {
+            state::TOP + 5
+        } else {
+            self.header() + 7
+        };
         let (w, h) = match self.panel {
             _ if self.panel.organizer() => (436, self.organizer_height()),
+            Panel::FindTabs => (554, self.finder_height()),
+            Panel::GameUsage => (460, self.usage_height()),
             Panel::Split => (422, self.split_menu_height()),
             Panel::Engines => (390, 345),
             Panel::SiteRules | Panel::EngineDefaults => (390, 303),
@@ -376,12 +387,14 @@ impl App {
             Panel::Music => (468, 364),
             Panel::Volume => (456, 292),
             Panel::Vault => (414, 678),
-            _ if self.panel.tool_menu() => (364, self.menu_height()),
+            _ if self.panel.tool_menu() => (430, self.menu_height()),
             _ => (628, 336),
         };
         let h = h.min(self.h - top - 11);
         let w = w.min(self.w - 24);
-        let right = if self.panel.organizer() || self.panel == Panel::Split {
+        let right = if self.panel == Panel::FindTabs {
+            (w + self.w) / 2
+        } else if self.panel.organizer() || self.panel == Panel::Split {
             w + 12
         } else if self.panel.engine_menu() {
             self.hits
@@ -398,7 +411,7 @@ impl App {
         if let Some(pop) = self.popup.as_mut() {
             pop.rail = false;
             pop.position(area, self.scale, true);
-            pop.name_entry(field, self.prefs.oled);
+            pop.name_entry(field, self.prefs.oled, self.prefs.large_text);
         }
         if let Some(v) = &self.vault {
             v.position(bx(3, 46, w - 6, (h - 49).max(1)).pixels(self.scale), true);
@@ -416,7 +429,8 @@ impl App {
             let _ = GetClientRect(v.hwnd, &mut area);
         }
         if area.right > 0 && area.bottom > 0 {
-            let mut p = Canvas::new(dc, area.right, area.bottom, self.scale);
+            let mut p = Canvas::new(dc, area.right, area.bottom, self.scale)
+                .with_text_size(self.prefs.large_text);
             std::mem::swap(&mut self.hits, &mut v.hits);
             std::mem::swap(&mut self.hover, &mut v.hover);
             self.hits.clear();
@@ -435,8 +449,24 @@ impl App {
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
-        WM_NOTIFY if wp.0 == 302 && lp.0 != 0 => edit::rich_notify(lp),
-        WM_COMMAND if wp.0 & 0xffff == 302 => edit::notification((wp.0 >> 16) as u32),
+        WM_NOTIFY if wp.0 == 302 && lp.0 != 0 => {
+            let composing = edit::composing();
+            edit::rich_notify(lp);
+            if composing && !edit::composing() {
+                if let Ok(parent) = GetParent(hwnd) {
+                    post(parent, Event::FindQuery);
+                }
+            }
+        }
+        WM_COMMAND if wp.0 & 0xffff == 302 => {
+            let code = (wp.0 >> 16) as u32;
+            edit::notification(code);
+            if code == EN_CHANGE && !edit::composing() {
+                if let Ok(parent) = GetParent(hwnd) {
+                    post(parent, Event::FindQuery);
+                }
+            }
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);

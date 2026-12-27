@@ -14,9 +14,11 @@ use std::{
 use windows::Win32::Graphics::Dwm::*;
 
 mod child;
+mod closed;
 mod confirmation;
 pub(crate) mod drag;
 mod extensions;
+pub(crate) mod finder;
 pub mod game;
 mod groups;
 mod home;
@@ -27,6 +29,7 @@ mod panes;
 mod persistence;
 mod playback;
 pub(crate) mod rail;
+pub(crate) mod usage;
 
 pub const TOP: i32 = 48;
 pub const HEADER: i32 = 99;
@@ -41,6 +44,7 @@ pub enum Panel {
     SiteName(Option<usize>, HomeSite),
     RemoveSite(usize),
     Profiles,
+    GameUsage,
     AfkTimer(player::Timer),
     Music,
     Volume,
@@ -61,6 +65,7 @@ pub enum Panel {
     RemoveExt(String),
     Groups(bool),
     TabGroups,
+    FindTabs,
     EditGroup(Option<String>),
     Spaces,
     Split,
@@ -119,6 +124,7 @@ pub enum Action {
     SitePage(i32),
     Organize(Organize),
     Split(split::Command),
+    Find(finder::Command),
     NewGroup,
     SaveGroup,
     ChooseExtension,
@@ -134,6 +140,7 @@ pub enum Action {
     OpenGroup(usize),
     Close(u64),
     CloseCurrent,
+    Reopen,
     Select(u64),
     Cycle(bool),
     Focus,
@@ -145,6 +152,8 @@ pub enum Action {
     Home,
     ToggleOled,
     ToggleSaver,
+    ToggleTextSize,
+    ToggleToolNames,
     Dismiss,
     Mode(Mode),
     Site(Option<Engine>),
@@ -180,7 +189,9 @@ impl Action {
                 | Self::ToggleRail
                 | Self::ScrollRail(_)
                 | Self::SetSearch(_)
-                | Self::Show(Panel::Search)
+                | Self::Show(Panel::Search | Panel::FindTabs)
+                | Self::Find(_)
+                | Self::Scroll(_)
                 | Self::Close(_)
                 | Self::CloseCurrent
                 | Self::Select(_)
@@ -219,16 +230,21 @@ pub enum Event {
     Created(u64, Result<chromium::Page, String>),
     Exited(u32),
     Game(game::Signal, HWND),
+    PlayUsage(HWND, usize),
+    Renderers(u64, Option<Vec<chromium::usage::Renderer>>),
     #[cfg(debug_assertions)]
     GameSample(u32),
     Preference(Action),
     PageFocus(u64),
     BrowserFocus,
+    FindQuery,
     SystemSleep(bool),
     WindowVisibility,
     RailPeek(bool),
     SplitChanged,
     Title(u64, String),
+    IconChanged(u64),
+    SiteIcon(u64, u64, Option<paint::SiteIcon>),
     Loading(u64, u64),
     Loaded(u64, u64, bool),
     Location(u64, String),
@@ -319,6 +335,9 @@ pub struct App {
     vault_ticket: u64,
     pub extension_selected: Option<String>,
     store: persistence::Store,
+    closed: closed::History,
+    pub finder: finder::Finder,
+    pub usage: usage::Monitor,
     pub spaces: Vec<session::Space>,
     pub group_styles: Vec<session::GroupStyle>,
     pub splits: split::Layouts,
@@ -333,6 +352,7 @@ pub struct App {
     pub manual_scroll: bool,
     pub site_page: usize,
     pub hits: Vec<(Area, Action)>,
+    pub(crate) hints: crate::hints::Hints,
     pub hover: Option<Action>,
     pub pressed: Option<Action>,
     pub toast: Option<(String, Instant)>,
@@ -459,12 +479,16 @@ impl App {
             organizing_tab: None,
             pending_color: 0,
             store: persistence::Store::new(previous),
+            closed: Default::default(),
+            finder: Default::default(),
+            usage: Default::default(),
             tabs,
             sel,
             first: 0,
             manual_scroll: false,
             site_page: 0,
             hits: vec![],
+            hints: crate::hints::Hints::default(),
             hover: None,
             pressed: None,
             toast: None,
@@ -541,6 +565,9 @@ impl App {
         {
             pop.refresh();
         }
+        self.refresh_chrome();
+    }
+    fn refresh_chrome(&self) {
         unsafe {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
@@ -570,12 +597,22 @@ impl App {
             return bx(39, 43, (self.w - 81).max(75), 33);
         }
         if self.player.is_some() && (!self.home() || self.top_edit) {
-            return bx(227, 10, self.w - 399, 40);
+            return self.play_address();
         }
         if self.home() && (self.top_edit || self.splitting()) {
             return bx(167, TOP + 4, self.w - 260, 39);
         }
         self.search_rect()
+    }
+    pub(crate) fn play_usage_width(&self) -> i32 {
+        if self.prefs.tool_names && self.w >= 830 {
+            132
+        } else {
+            40
+        }
+    }
+    pub(crate) fn play_address(&self) -> Area {
+        bx(227, 10, self.w - 404 - self.play_usage_width(), 40)
     }
     pub fn search_rect(&self) -> Area {
         if self.home() {
@@ -674,7 +711,9 @@ impl App {
                     && !self.top_edit
                     && !self.splitting()
                     && !self.game.docked();
-                let size = ((if center { 17. } else { 15. }) * self.scale).round() as i32;
+                let base = if center { 18. } else { 16. };
+                let size = ((base + if self.prefs.large_text { 1. } else { 0. }) * self.scale)
+                    .round() as i32;
                 if size != self.font_size {
                     let f = paint::font(size, false);
                     SendMessageW(
@@ -824,6 +863,7 @@ impl App {
         edit::colors(self.edit, self.prefs.oled);
     }
     pub(crate) fn set_panel(&mut self, p: Panel) {
+        self.hints.hide();
         self.cancel_rail_drag();
         if matches!(self.panel, Panel::AfkTimer(_)) {
             self.timer_voice.stop_preview();
@@ -855,7 +895,8 @@ impl App {
         }
         if self.fullscreen.is_some()
             && p != Panel::Page
-            && !(self.player.is_some() && matches!(p, Panel::Profiles | Panel::AfkTimer(_)))
+            && !(self.player.is_some()
+                && matches!(p, Panel::Profiles | Panel::AfkTimer(_) | Panel::GameUsage))
         {
             self.set_full(false);
         }
@@ -893,8 +934,14 @@ impl App {
                 .map(|s| s.color)
                 .unwrap_or(self.spaces.len() as u8 % session::PALETTE_SIZE);
         }
+        if self.panel == Panel::FindTabs || p == Panel::FindTabs {
+            self.finder = Default::default();
+        }
         self.panel = p;
         self.scroll = 0;
+        if self.panel == Panel::FindTabs {
+            self.rebuild_finder(false);
+        }
         self.hover = None;
         self.toast = None;
         if self.panel == Panel::Archive {
@@ -964,7 +1011,7 @@ impl App {
         let show = !self.minimized && self.panel == Panel::Page;
         let mode = self.player.as_ref().map(|p| p.mode);
         if let Some(screen) = self.fullscreen.as_mut() {
-            screen.update(self.hwnd, show, self.w, self.scale, mode);
+            screen.update(self.hwnd, show, self.w, self.scale, mode, &self.prefs);
         }
     }
     fn enter_screen(&mut self, borderless: bool) {
@@ -1068,6 +1115,9 @@ impl App {
         }
         if self.player.is_some() {
             match &a {
+                Action::Show(Panel::FindTabs) | Action::Find(_) if !self.isolated => {}
+                Action::Scroll(_) if matches!(self.panel, Panel::FindTabs | Panel::GameUsage) => {}
+                Action::Reopen if !self.isolated => {}
                 Action::Play if !self.isolated => {
                     self.back_to_browser(false);
                     return;
@@ -1119,7 +1169,7 @@ impl App {
                     return;
                 }
                 Action::Apply
-                | Action::Show(Panel::Music | Panel::Volume)
+                | Action::Show(Panel::Music | Panel::Volume | Panel::GameUsage)
                 | Action::Sound(_)
                 | Action::AfkKey
                 | Action::Timer(_)
@@ -1360,6 +1410,7 @@ impl App {
             }
             Action::Submit if self.panel.site_form() => self.save_site_form(),
             Action::Organize(op) => self.organize(op),
+            Action::Find(cmd) => self.find_tabs(cmd),
             Action::Split(cmd) => self.split_command(cmd),
             Action::NewGroup => self.create_group(),
             Action::SaveGroup => self.save_group(),
@@ -1376,10 +1427,11 @@ impl App {
             }
             Action::Close(id) => {
                 if let Some(i) = self.rail_index(id) {
-                    self.close_tab(i);
+                    self.user_close_tab(i);
                 }
             }
-            Action::CloseCurrent => self.close_tab(self.sel),
+            Action::CloseCurrent => self.user_close_tab(self.sel),
+            Action::Reopen => self.reopen_closed(),
             Action::Cycle(forward) => self.cycle_tab(forward),
             Action::Go(url) => {
                 if matches!(self.panel, Panel::Library(_) | Panel::Archive) && !self.home() {
@@ -1456,6 +1508,18 @@ impl App {
                 if self.in_servo() {
                     self.notice("Servo pages use the new theme on their next launch.");
                 }
+            }
+            Action::ToggleTextSize | Action::ToggleToolNames => {
+                if a == Action::ToggleTextSize {
+                    self.prefs.large_text = !self.prefs.large_text;
+                } else {
+                    self.prefs.tool_names = !self.prefs.tool_names;
+                }
+                self.save_prefs();
+                if !self.isolated && !self.private {
+                    self.notify_options_changed();
+                }
+                self.layout();
             }
             Action::ToggleSaver => {
                 self.prefs.saver = !self.prefs.saver;
@@ -1535,9 +1599,6 @@ impl App {
             Action::ExitPanel if matches!(self.panel, Panel::CloseGroup(_)) => {
                 self.set_panel(Panel::Groups(false))
             }
-            Action::ExitPanel if matches!(self.panel, Panel::Category(_)) => {
-                self.set_panel(Panel::Tools)
-            }
             Action::ExitPanel if self.panel == Panel::Sources => self.set_panel(Panel::Import),
             Action::ExitPanel if matches!(self.panel, Panel::Preview | Panel::Reading) => {
                 self.review_back()
@@ -1547,7 +1608,10 @@ impl App {
             }
             Action::ExitPanel => {
                 let preserve = self.panel.floating() && edit::modified(self.edit);
-                if !matches!(self.panel, Panel::Profiles | Panel::AfkTimer(_)) {
+                if !matches!(
+                    self.panel,
+                    Panel::Profiles | Panel::AfkTimer(_) | Panel::GameUsage
+                ) {
                     self.set_full(false);
                 }
                 self.set_panel(Panel::Page);
@@ -1593,6 +1657,13 @@ impl App {
             Action::CloseApp => unsafe {
                 let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
+            Action::Scroll(change) if self.panel == Panel::FindTabs => self.scroll_finder(change),
+            Action::Scroll(change) if self.panel == Panel::GameUsage => {
+                self.scroll = self
+                    .scroll
+                    .saturating_add_signed(change as isize)
+                    .min(self.usage.rows.len().saturating_sub(self.usage_rows()));
+            }
             Action::Scroll(change) if self.panel.tool_menu() => {
                 self.scroll = self
                     .scroll
@@ -1804,6 +1875,9 @@ impl App {
             want(ms);
         }
         let now = Instant::now();
+        if let Some(ms) = self.usage_schedule(now) {
+            want(ms);
+        }
         if let Some(ms) = self.scroll_delay(now) {
             want(ms);
         }
@@ -1884,6 +1958,16 @@ impl App {
                     | Event::Exited(_)
             );
         let persist = event.affects_session(self.player.is_some() && !self.isolated);
+        let refresh_finder = self.panel == Panel::FindTabs
+            && (persist
+                || matches!(
+                    &event,
+                    Event::Created(..)
+                        | Event::Layout
+                        | Event::Location(..)
+                        | Event::ServoLocation
+                        | Event::External(_)
+                ));
         match event {
             #[cfg(debug_assertions)]
             Event::GameSample(phase) if self.game.test && self.isolated && self.probe.is_none() => {
@@ -1892,6 +1976,8 @@ impl App {
             #[cfg(debug_assertions)]
             Event::GameSample(_) => {}
             Event::Game(signal, other) => self.game_signal(signal, other),
+            Event::PlayUsage(from, value) => self.receive_play_usage(from, value),
+            Event::Renderers(id, result) => self.receive_renderers(id, result),
             Event::SplitChanged => {}
             Event::Preference(action) => self.setting_action(action),
             Event::RailPeek(_) if self.tab_drag.is_some() => {}
@@ -1907,6 +1993,9 @@ impl App {
                 }
             }
             Event::BrowserFocus => self.activate_game(false),
+            Event::FindQuery => {
+                self.read_finder();
+            }
             Event::PageFocus(ticket) => {
                 self.game_focus(ticket);
                 self.focus_pane(ticket);
@@ -2082,6 +2171,9 @@ impl App {
             }
             Event::Created(id, res) => {
                 if let Ok(p) = &res {
+                    if !self.isolated && self.host_ticket != id {
+                        p.watch_icons(self.hwnd, id);
+                    }
                     if !self.chromium_pids.contains(&p.pid) {
                         self.chromium_pids.push(p.pid);
                     }
@@ -2165,16 +2257,52 @@ impl App {
                 }
                 self.refresh();
             }
+            Event::IconChanged(id) => {
+                if let Some(i) = self.tab_index(id) {
+                    if !self.tabs[i].loading {
+                        if let Some(page) = &self.tabs[i].page {
+                            page.request_icon(self.hwnd, id);
+                        }
+                    }
+                }
+            }
+            Event::SiteIcon(id, version, image) => {
+                if let Some(i) = self.tab_index(id) {
+                    if self.tabs[i]
+                        .page
+                        .as_mut()
+                        .is_some_and(|p| p.icon.accept(version, image))
+                        && (self.panel == Panel::FindTabs
+                            || self.tabs[i].space == self.current().space && self.rail_width() > 0)
+                    {
+                        self.refresh();
+                    }
+                }
+            }
             Event::Title(id, title) => {
                 if let Some(i) = self.tab_index(id) {
                     let title = clean_title(&title);
                     if !title.is_empty() && title != self.tabs[i].title {
-                        self.tabs[i].title = title;
+                        let old_title = std::mem::replace(&mut self.tabs[i].title, title);
                         // Coalesce frequent title updates on streaming and messaging sites.
                         self.pending_save
                             .get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
-                        if self.tabs[i].space == self.current().space {
-                            self.refresh();
+                        if self.panel == Panel::FindTabs {
+                            self.finder_title_changed(i, &old_title);
+                        }
+                        // Active Play has no title in its header. Usage rows get
+                        // a fresh title on the next sample, never at frame rate.
+                        if !self.minimized
+                            && self.tabs[i].space == self.current().space
+                            && ((self.player.is_none() && self.fullscreen.is_none())
+                                || self.resting())
+                        {
+                            self.refresh_chrome();
+                            if self.peek_rail {
+                                if let Some(pop) = &self.popup {
+                                    pop.refresh();
+                                }
+                            }
                         }
                     }
                 }
@@ -2212,6 +2340,11 @@ impl App {
                 if let Some(i) = self.tab_index(id) {
                     if !self.tabs[i].finish_navigation(navigation) {
                         return;
+                    }
+                    if ok && !self.isolated {
+                        if let Some(page) = &self.tabs[i].page {
+                            page.request_icon(self.hwnd, id);
+                        }
                     }
                     if let Some(p) = self.player.as_mut().filter(|_| i == self.sel) {
                         let launch = std::mem::take(&mut p.pending_full);
@@ -2334,6 +2467,9 @@ impl App {
         }
         if check_origin || (self.fullscreen.is_some() && !self.current().live()) {
             self.check_full_origin();
+        }
+        if refresh_finder && self.panel == Panel::FindTabs {
+            self.rebuild_finder(true);
         }
         if persist {
             self.store_tabs();

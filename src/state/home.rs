@@ -15,12 +15,21 @@ impl App {
         } else if self.prefs.compact_tabs || self.w < 820 {
             56
         } else {
-            (self.w / 5).clamp(188, 240)
+            self.expanded_rail_width()
+        }
+    }
+    pub(crate) fn expanded_rail_width(&self) -> i32 {
+        (self.w / 5).clamp(228, 268)
+    }
+    pub(crate) fn rail_footer(&self) -> i32 {
+        if self.private {
+            64
+        } else {
+            drag::FOOTER
         }
     }
     pub fn rail_slots(&self) -> usize {
-        ((self.h - self.header() - if self.private { 150 } else { 196 }) / drag::STEP).max(1)
-            as usize
+        ((self.h - self.header() - drag::FIRST - self.rail_footer()) / drag::STEP).max(1) as usize
     }
     pub fn site_field(&self) -> Area {
         let w = (self.w - 120).min(566);

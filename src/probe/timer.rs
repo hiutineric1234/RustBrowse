@@ -55,6 +55,23 @@ impl Probe {
             501 if frames > 2 && profile(true, false, false) => {
                 self.ticket = a.current().ticket;
                 self.normal = Self::window(a);
+                if self.click_main(a, Action::Show(Panel::GameUsage)) {
+                    self.baseline = frames;
+                    self.advance(720, "Check dedicated Play CPU and private memory");
+                }
+            }
+            720 if usage::ready(a, 1)
+                && a.display.held()
+                && frames > self.baseline
+                && a.current().ticket == self.ticket =>
+            {
+                usage::log_readings(a, &mut self.log);
+                self.snap(a, "game-usage-window");
+                if self.click_popup(a, Action::ExitPanel) {
+                    self.advance(721, "Dismiss usage while keeping the game visible");
+                }
+            }
+            721 if playing && a.usage.next.is_none() && self.normal == Self::window(a) => {
                 if self.click_main(a, Action::Show(Panel::Profiles)) {
                     self.advance(502, "Click the game profile picker");
                 }
@@ -127,6 +144,25 @@ impl Probe {
                 );
             }
             512 if borderless && playing && shots == 2 => {
+                if self.click_control(a, Action::Show(Panel::GameUsage)) {
+                    self.advance(722, "Open usage directly from the F10 control strip");
+                }
+            }
+            722 if borderless
+                && a.panel == Panel::GameUsage
+                && a.display.held()
+                && profile(true, false, false)
+                && a.usage
+                    .rows
+                    .first()
+                    .and_then(|r| r.report)
+                    .is_some_and(|m| m.mib.is_some()) =>
+            {
+                if self.click_popup(a, Action::ExitPanel) {
+                    self.advance(723, "Close the popup and stay borderless");
+                }
+            }
+            723 if borderless && playing && shots == 2 && a.usage.next.is_none() => {
                 if self.click_control(a, tick(C::Open)) {
                     self.advance(513, "Click timer on the F10 strip");
                 }

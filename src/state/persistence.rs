@@ -75,7 +75,8 @@ impl Event {
         ) {
             return false;
         }
-        (inline_play && matches!(self, Event::Action(a) if !matches!(a, Action::Timer(_))))
+        (inline_play
+            && matches!(self, Event::Action(a) if !matches!(a, Action::Timer(_) | Action::Find(_) | Action::Show(Panel::FindTabs) | Action::Scroll(_))))
             || matches!(
                 self,
                 Event::WindowClosed(_)
@@ -89,6 +90,8 @@ impl Event {
                             | Action::NewGroup
                             | Action::Close(_)
                             | Action::CloseCurrent
+                            | Action::Reopen
+                            | Action::Find(finder::Command::Enter | finder::Command::Pick(_))
                             | Action::Select(_)
                             | Action::Cycle(_)
                             | Action::OpenGroup(_)

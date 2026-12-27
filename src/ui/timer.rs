@@ -335,7 +335,7 @@ impl App {
         {
             return false;
         }
-        let mut p = Canvas::region(dc, clock, self.scale);
+        let mut p = Canvas::region(dc, clock, self.scale).with_text_size(self.prefs.large_text);
         p.glass(
             bx(card.x - clock.x, card.y - clock.y, card.w, card.h),
             23,

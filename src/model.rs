@@ -271,6 +271,8 @@ pub struct Prefs {
     pub has_extensions: bool,
     pub bitwarden_id: Option<String>,
     pub search: Search,
+    pub large_text: bool,
+    pub tool_names: bool,
     pub compact_tabs: bool,
     pub hover_tabs: bool,
     pub sites: Vec<HomeSite>,
@@ -290,6 +292,8 @@ impl Default for Prefs {
             has_extensions: false,
             bitwarden_id: None,
             search: Search::default(),
+            large_text: true,
+            tool_names: true,
             compact_tabs: false,
             hover_tabs: true,
             pinned: crate::tools::Tool::defaults(),
@@ -322,6 +326,22 @@ pub fn read_options<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io
     }
 }
 impl Prefs {
+    /// The Play process shares just the browser text and label choices. Don't
+    /// bring across sites, extensions, saved shortcuts, or the engine policy.
+    pub(crate) fn read_play_appearance(&mut self, play_base: &Path) {
+        #[derive(Deserialize, Default)]
+        struct Appearance {
+            large_text: Option<bool>,
+            tool_names: Option<bool>,
+        }
+        let Some(parent) = play_base.parent().filter(|_| play_base.ends_with("Play")) else {
+            return;
+        };
+        if let Ok(view) = read_options::<Appearance>(&parent.join("Preferences.json")) {
+            self.large_text = view.large_text.unwrap_or(true);
+            self.tool_names = view.tool_names.unwrap_or(true);
+        }
+    }
     pub fn read(path: &Path) -> io::Result<Self> {
         read_options(path)
     }
@@ -474,6 +494,26 @@ impl Library {
 mod tests {
     use super::*;
     #[test]
+    fn appearance_is_opt_out_and_play_only_inherits_text_and_tool_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Preferences.json");
+        std::fs::write(&path, r#"{"oled":false}"#).unwrap();
+        let old = Prefs::read(&path).unwrap();
+        assert!(old.large_text && old.tool_names && !old.oled);
+        std::fs::write(
+            &path,
+            r#"{"large_text":false,"tool_names":false,"oled":false,"has_extensions":true}"#,
+        )
+        .unwrap();
+        let mut play = Prefs::default();
+        play.read_play_appearance(&dir.path().join("Play"));
+        assert!(!play.large_text && !play.tool_names);
+        assert!(play.oled && !play.has_extensions);
+        std::fs::write(&path, b"incomplete").unwrap();
+        play.read_play_appearance(&dir.path().join("Play"));
+        assert!(!play.large_text && !play.tool_names);
+    }
+    #[test]
     fn confirmation_follows_the_selected_link_and_never_removes_a_newer_version() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Library::open(dir.path().join("library")).unwrap();
@@ -521,6 +561,7 @@ mod tests {
         fs::write(&path,br#"{"oled":false,"pinned":["Music","ToolFromNewerVersion","Music","Sync"],"search":"Bing"}"#).unwrap();
         let prefs = Prefs::read(&path).unwrap();
         assert!(!prefs.oled);
+        assert!(prefs.large_text && prefs.tool_names);
         assert_eq!(prefs.search, Search::Bing);
         assert_eq!(
             prefs.pinned,

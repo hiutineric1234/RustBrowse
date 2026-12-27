@@ -245,7 +245,8 @@ impl App {
             };
             let ink = if active { self.space_ink() } else { SOFT };
             {
-                let mut p = Canvas::region(dc, cap, self.scale);
+                let mut p =
+                    Canvas::region(dc, cap, self.scale).with_text_size(self.prefs.large_text);
                 p.fill(bx(0, 0, area.w + 1, CAPTION + 1), bg);
                 p.circle(
                     14.,
@@ -290,7 +291,8 @@ impl App {
             }
             if !t.live() {
                 let body = bx(area.x, area.y + CAPTION, area.w, (area.h - CAPTION).max(1));
-                let mut p = Canvas::region(dc, body, self.scale);
+                let mut p =
+                    Canvas::region(dc, body, self.scale).with_text_size(self.prefs.large_text);
                 p.fill(bx(0, 0, body.w + 1, body.h + 1), self.bg());
                 let text = if let Some(msg) = &t.error {
                     msg.as_str()

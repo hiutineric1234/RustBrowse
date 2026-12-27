@@ -21,7 +21,12 @@ impl App {
             }
         }
         let start = if w >= 375 { 84 } else { 4 };
-        let step = ((w - start - 108) / 3).clamp(36, 87);
+        let usage_width = if self.prefs.tool_names && w >= 512 {
+            94
+        } else {
+            31
+        };
+        let step = ((w - start - 111 - usage_width) / 3).clamp(36, 87);
         for (i, profile) in [Profile::Focus, Profile::Afk, Profile::Pause]
             .into_iter()
             .enumerate()
@@ -35,6 +40,7 @@ impl App {
                 if mode == profile { 2 } else { 0 },
             );
         }
+        self.usage_button(p, bx(w - 107 - usage_width, 4, usage_width, 33));
         let timer = matches!(self.panel, Panel::AfkTimer(_));
         self.icon_button(
             p,

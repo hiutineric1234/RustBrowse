@@ -78,6 +78,19 @@ impl Tool {
             );
         }
         let cmd = self.spec().expect("each built-in has a descriptor");
+        if matches!(self, Reopen | FindTabs) {
+            let key = a
+                .prefs
+                .binding(cmd)
+                .map(|k| k.label().replace(" + ", "+"))
+                .unwrap_or_default();
+            let title = if *self == Reopen {
+                a.reopen_label()
+            } else {
+                cmd.title
+            };
+            return (title.into(), cmd.icon, key, cmd.action.clone());
+        }
         let hint = match self {
             Engines => a.prefs.mode.label(),
             TabsMenu => a.current_space().name.as_str(),
@@ -93,6 +106,7 @@ impl Tool {
             Unload => "Keep links",
             Play | Isolated => "Separate login",
             TabPlay => "Keep sign-in",
+            GameUsage => "CPU & RAM",
             _ => "",
         };
         (cmd.title.into(), cmd.icon, hint.into(), cmd.action.clone())
@@ -145,11 +159,20 @@ impl App {
         }
         tools
     }
+    pub(crate) fn menu_step(&self) -> i32 {
+        if self.panel == Panel::Tools {
+            ((self.h - self.header() - 116) / self.menu_tools().len().max(1) as i32).clamp(48, 58)
+        } else {
+            43
+        }
+    }
     pub fn menu_height(&self) -> i32 {
-        ((self.menu_tools().len() as i32 * 37 + 98).min(self.h - self.header() - 18)).max(180)
+        (self.menu_tools().len() as i32 * self.menu_step() + 98)
+            .min(self.h - self.header() - 18)
+            .max(180)
     }
     pub fn menu_rows(&self) -> usize {
-        ((self.menu_height() - 95) / 37).max(1) as usize
+        ((self.menu_height() - 95) / self.menu_step()).max(1) as usize
     }
 }
 

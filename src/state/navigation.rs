@@ -61,6 +61,9 @@ impl Tab {
     pub(super) fn begin_navigation(&mut self, navigation: u64) {
         if self.navigation != Some(navigation) {
             self.reset_volume();
+            if let Some(p) = &mut self.page {
+                p.icon.reset();
+            }
             self.navigation = Some(navigation);
         }
         self.loading = true;

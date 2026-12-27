@@ -7,7 +7,9 @@ use super::{
 use session::DEFAULT;
 
 pub const FIRST: i32 = 86;
-pub const STEP: i32 = 43;
+pub const ROW_HEIGHT: i32 = 46;
+pub const STEP: i32 = ROW_HEIGHT + 5;
+pub const FOOTER: i32 = 126;
 const EDGE: i32 = 14;
 const SCROLL_MS: u32 = 140;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +57,7 @@ impl RailDrag {
         {
             self.edge = 1;
         }
-        if offset >= 54 && offset < self.area.h - 106 {
+        if offset >= 54 && offset < self.area.h - FOOTER + 4 {
             self.preview = preview(&rail, &app.tabs, &self.source, app.first, slots, offset);
         }
     }
@@ -123,7 +125,7 @@ fn preview(
     {
         return None;
     }
-    let mut after = dy >= 19;
+    let mut after = dy >= ROW_HEIGHT / 2;
     let mut gap = row + usize::from(after);
     if whole && name != DEFAULT {
         let start = rail

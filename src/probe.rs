@@ -9,6 +9,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+mod finder;
 pub mod game;
 mod groups;
 mod panes;
@@ -16,6 +17,7 @@ mod popups;
 mod preferences;
 mod spaces;
 mod timer;
+mod usage;
 mod window_modes;
 // Windows reuses process IDs. Reserve a fresh folder atomically for every
 // probe, then allow only an explicit restart to use that same profile.
@@ -101,6 +103,7 @@ pub struct Probe {
     cpu: Cpu,
     baseline: u64,
     normal: RECT,
+    saw_space_hint: bool,
     ticket: u64,
     phase: u32,
     since: Instant,
@@ -119,6 +122,8 @@ impl Probe {
         if ext_test {
             fs::write(folder.join("extension-ready.json"), "pending").unwrap();
         }
+        let usage = std::env::args().any(|arg| arg == "--usage-only");
+        let finder = std::env::args().any(|arg| arg == "--finder-only");
         let groups = std::env::args().any(|arg| arg == "--groups-only");
         let windows = std::env::args().any(|arg| arg == "--windows-only");
         let panes = std::env::args().any(|arg| arg == "--panes-only");
@@ -135,6 +140,10 @@ impl Probe {
             "game.log"
         } else if panes {
             "panes.log"
+        } else if usage {
+            "usage.log"
+        } else if finder {
+            "finder.log"
         } else if groups {
             "groups.log"
         } else if windows {
@@ -209,6 +218,7 @@ impl Probe {
             cpu: Cpu::default(),
             baseline: 0,
             normal: RECT::default(),
+            saw_space_hint: false,
             ticket: 0,
             phase: if ext_test {
                 201
@@ -222,6 +232,10 @@ impl Probe {
                 325
             } else if panes {
                 320
+            } else if usage {
+                670
+            } else if finder {
+                620
             } else if groups {
                 if resume {
                     590
@@ -467,9 +481,11 @@ impl Probe {
             260..=289 => self.space_probe(a),
             290..=329 => self.pane_probe(a),
             330..=399 => self.game_probe(a),
-            500..=529 | 600..=609 => self.timer_probe(a),
+            500..=529 | 600..=609 | 720..=739 => self.timer_probe(a),
+            670..=719 => self.usage_probe(a),
             540..=599 | 610..=619 => self.group_probe(a),
-            400..=414 | 416..=426 => self.settings_probe(a),
+            620..=669 => self.finder_probe(a),
+            400..=414 | 416..=426 | 750..=753 => self.settings_probe(a),
             201 => {
                 event(Action::Go(self.server.clone()));
                 self.advance(202, "Starting Chromium");
@@ -601,7 +617,29 @@ impl Probe {
                     self.end(a, "FAIL private persistence");
                     return;
                 }
+                event(Action::Show(Panel::FindTabs));
+                self.advance(740, "Check that Incognito only searches its own tabs");
+            }
+            740 if a.panel == Panel::FindTabs && a.finder.ids.len() == 2 => {
+                self.advance(741, "Search the private local page");
+                self.type_name(a, "Sable local");
+            }
+            741 if a.current().live() && a.panel == Panel::Page => {
                 event(Action::CloseCurrent);
+                event(Action::Reopen);
+                event(Action::Show(Panel::GameUsage));
+                self.advance(
+                    742,
+                    "Do not retain recovery data or query another window in Incognito",
+                );
+            }
+            742 if a.tabs.len() == 1
+                && a.home()
+                && !a.can_reopen()
+                && a.usage.next.is_none()
+                && a.panel == Panel::Page =>
+            {
+                event(Action::Go(self.server.clone()));
                 self.advance(93, "No library, saved tabs, preferences, transfer or sync");
             }
             93 if a.tabs.len() == 1 && a.current().live() => {

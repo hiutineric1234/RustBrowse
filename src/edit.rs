@@ -69,7 +69,7 @@ pub fn set(hwnd: HWND, text: &str, hint: &'static str) {
         SendMessageW(hwnd, EM_SETMODIFY, Some(WPARAM(0)), None);
     }
 }
-pub fn install(hwnd: HWND) -> Result<(), String> {
+pub fn install(hwnd: HWND, changes: bool) -> Result<(), String> {
     unsafe {
         if SendMessageW(
             hwnd,
@@ -85,7 +85,12 @@ pub fn install(hwnd: HWND) -> Result<(), String> {
             hwnd,
             EM_EXLIMITTEXT,
             None,
-            Some(LPARAM(model::MAX_ADDRESS as isize)),
+            // The auxiliary field only accepts group/space names and tab queries.
+            Some(LPARAM(if changes {
+                512
+            } else {
+                model::MAX_ADDRESS as isize
+            })),
         );
         SendMessageW(hwnd, EM_AUTOURLDETECT, None, None);
         let flags = SES_USECTF | SES_EXTENDBACKCOLOR | SES_NOEALINEHEIGHTADJUST;
@@ -104,7 +109,10 @@ pub fn install(hwnd: HWND) -> Result<(), String> {
             None,
             Some(LPARAM(options as isize)),
         );
-        let mask = SendMessageW(hwnd, EM_GETEVENTMASK, None, None).0 as u32;
+        let mut mask = SendMessageW(hwnd, EM_GETEVENTMASK, None, None).0 as u32;
+        if changes {
+            mask |= ENM_CHANGE;
+        }
         SendMessageW(
             hwnd,
             EM_SETEVENTMASK,
@@ -120,7 +128,7 @@ pub fn install(hwnd: HWND) -> Result<(), String> {
 }
 pub fn colors(hwnd: HWND, oled: bool) {
     let (bg, fg) = if oled {
-        (ui::FIELD, 0xd2dcd8)
+        (ui::FIELD, 0xeff6f4)
     } else {
         (ui::FIELD_LIGHT, 0xf6f9f7)
     };
@@ -179,7 +187,7 @@ unsafe extern "system" fn edit_proc(
         let font = SendMessageW(hwnd, WM_GETFONT, None, None);
         let old = SelectObject(dc, HGDIOBJ(font.0 as _));
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, paint::color(0x94a3a3));
+        SetTextColor(dc, paint::color(0xb5c7ce));
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
         DrawTextW(

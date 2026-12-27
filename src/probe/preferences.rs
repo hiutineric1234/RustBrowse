@@ -80,8 +80,36 @@ impl Probe {
                     self.advance(405, "Open appearance settings");
                 }
             }
-            405 if showing(S::Appearance) => {
+            405 if showing(S::Appearance) && a.prefs.large_text && a.prefs.tool_names => {
                 self.snap_settings(a, "settings-appearance");
+                if self.click_setting(a, Action::ToggleTextSize) {
+                    self.advance(750, "Use the original browser text size");
+                }
+            }
+            750 if !a.prefs.large_text => {
+                self.snap_settings(a, "settings-appearance-small");
+                if self.click_setting(a, Action::ToggleTextSize) {
+                    self.advance(751, "Restore larger browser text");
+                }
+            }
+            751 if a.prefs.large_text => {
+                if self.click_setting(a, Action::ToggleToolNames) {
+                    self.advance(752, "Hide the extra tool names");
+                }
+            }
+            752 if !a.prefs.tool_names => {
+                self.snap(a, "toolbar-compact");
+                if self.click_setting(a, Action::ToggleToolNames) {
+                    self.advance(753, "Restore labeled buttons");
+                }
+            }
+            753 if showing(S::Appearance) && a.prefs.tool_names => {
+                if !model::Prefs::read(&a.base.join("Preferences.json"))
+                    .is_ok_and(|p| p.large_text && p.tool_names)
+                {
+                    self.end(a, "FAIL appearance preferences were not saved");
+                    return;
+                }
                 if self.click_setting(a, Action::TogglePeek) {
                     self.advance(406, "Toggle tab hover off");
                 }

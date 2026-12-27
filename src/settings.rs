@@ -338,9 +338,12 @@ impl App {
                 self.prefs.search = search;
                 self.save_prefs();
             }
-            Action::ToggleOled | Action::ToggleSaver | Action::ToggleRail | Action::TogglePeek => {
-                self.do_action(a)
-            }
+            Action::ToggleTextSize
+            | Action::ToggleToolNames
+            | Action::ToggleOled
+            | Action::ToggleSaver
+            | Action::ToggleRail
+            | Action::TogglePeek => self.do_action(a),
             Action::Pin(tool) => self.toggle_pin(tool),
             Action::Scroll(delta) => {
                 w.capture = None;

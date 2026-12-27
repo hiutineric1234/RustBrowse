@@ -220,19 +220,26 @@ impl App {
             self.focus_web();
         }
     }
-    pub(super) fn back_to_browser(&mut self, new_tab: bool) {
-        if self.isolated {
-            return;
+    /// Leave an inline game without implicitly picking another tab. A direct
+    /// switch (search, reopen) already has an explicit destination.
+    pub(super) fn leave_inline_game(&mut self) -> bool {
+        if self.isolated || self.player.is_none() {
+            return false;
         }
         self.set_full(false);
-        let Some(player) = self.player.take() else {
-            return;
-        };
+        let player = self.player.take().unwrap();
         if player.mode != Profile::Focus && self.current().page.is_some() {
-            // Keep the exact game view hidden. Normal memory saver must not
-            // turn an explicitly non-suspending AFK game into a paused game.
             self.tabs[self.sel].parked = Some(player.mode);
             self.tabs[self.sel].parked_timer = player.countdown;
+            return true;
+        }
+        false
+    }
+    pub(super) fn back_to_browser(&mut self, new_tab: bool) {
+        if self.isolated || self.player.is_none() {
+            return;
+        }
+        if self.leave_inline_game() {
             if !new_tab {
                 let next = self
                     .tabs

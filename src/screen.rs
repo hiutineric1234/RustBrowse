@@ -263,14 +263,14 @@ impl Screen {
         width: i32,
         scale: f32,
         mode: Option<player::Profile>,
+        prefs: &model::Prefs,
     ) {
         unsafe {
             // Only sample a foreground full screen window. Never resize the page
             // or repaint it to animate the exit control.
             let now = Instant::now();
             let foreground = visible && GetForegroundWindow() == hwnd;
-            let changed = self.strip.mode != mode;
-            self.strip.mode = mode;
+            let changed = self.strip.configure(width, mode, prefs);
             if changed || foreground && !self.foreground {
                 self.until = now + Duration::from_millis(if mode.is_some() { 4000 } else { 2800 });
             }
@@ -336,6 +336,7 @@ impl Screen {
         use strip::Button;
         let button = match action {
             Action::ExitPanel => Button::Exit,
+            Action::Show(Panel::GameUsage) => Button::Usage,
             Action::Show(Panel::Profiles) => Button::Settings,
             Action::Timer(crate::player::TimerCommand::Open) => Button::Timer,
             Action::SetProfile(p) => Button::Mode(p),

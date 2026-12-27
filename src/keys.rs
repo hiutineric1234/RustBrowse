@@ -91,11 +91,17 @@ impl Chord {
 
 impl Prefs {
     pub fn binding(&self, cmd: &Command) -> Option<Chord> {
-        self.keys
-            .get(cmd.id)
-            .copied()
-            .unwrap_or(cmd.default)
-            .filter(|k| k.valid())
+        if let Some(custom) = self.keys.get(cmd.id) {
+            return custom.filter(|k| k.valid());
+        }
+        // A newly introduced default must not steal a shortcut saved in
+        // an older version. Explicit user bindings take precedence.
+        cmd.default.filter(|key| {
+            key.valid()
+                && !self.keys.iter().any(|(id, assigned)| {
+                    *assigned == Some(*key) && COMMANDS.iter().any(|other| other.id == id)
+                })
+        })
     }
     pub fn key_action(&self, chord: Chord) -> Option<A> {
         if !chord.valid() {
@@ -134,6 +140,16 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_defaults_yield_to_a_preexisting_custom_binding() {
+        let mut p = Prefs::default();
+        let undo = with_shift(0x54);
+        assert_eq!(p.key_action(undo), Some(A::Reopen));
+        p.keys.insert("toolbar".into(), Some(undo));
+        assert_eq!(p.key_action(undo), Some(A::Show(crate::Panel::Tools)));
+        p.keys.remove("toolbar");
+        assert_eq!(p.key_action(undo), Some(A::Reopen));
+    }
     #[test]
     fn shortcuts_allow_rebinding_without_intercepting_text() {
         let mut p = Prefs::default();

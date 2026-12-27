@@ -8,6 +8,8 @@ use windows::{
     Win32::Foundation::{HWND, RECT},
 };
 
+mod icon;
+pub(crate) mod usage;
 pub type Environment = ICoreWebView2Environment;
 pub fn start(hwnd: HWND, dir: &Path, epoch: u64, extensions: bool) -> WinResult<()> {
     let profile = HSTRING::from(dir.as_os_str());
@@ -117,6 +119,7 @@ pub struct Page {
     pub suspended: bool,
     pub pending: bool,
     pub muted: bool,
+    pub icon: icon::IconSlot,
 }
 unsafe fn string(get: impl FnOnce(*mut PWSTR) -> WinResult<()>) -> WinResult<String> {
     let mut p = PWSTR::null();
@@ -289,6 +292,7 @@ impl Page {
             suspended: false,
             pending: false,
             muted: false,
+            icon: Default::default(),
         })
     }
     pub fn volume(&self, hwnd: HWND, ticket: u64, id: u64, level: u16) -> WinResult<()> {
@@ -816,23 +820,8 @@ impl Page {
         }
     }
     pub fn test_process_ids(&self) -> WinResult<Vec<u32>> {
-        unsafe {
-            let env = self.core.cast::<ICoreWebView2_2>()?.Environment()?;
-            let processes = env.cast::<ICoreWebView2Environment8>()?.GetProcessInfos()?;
-            let mut count = 0;
-            processes.Count(&mut count)?;
-            let mut ids = vec![std::process::id()];
-            for i in 0..count {
-                let mut pid = 0;
-                processes.GetValueAtIndex(i)?.ProcessId(&mut pid)?;
-                if pid > 0 {
-                    ids.push(pid as u32);
-                }
-            }
-            ids.sort_unstable();
-            ids.dedup();
-            Ok(ids)
-        }
+        let env = unsafe { self.core.cast::<ICoreWebView2_2>()?.Environment()? };
+        usage::play_processes(&env)
     }
     pub fn check_bounds(&self, bounds: RECT) -> bool {
         let mut current = RECT::default();

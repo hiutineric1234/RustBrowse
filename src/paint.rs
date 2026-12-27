@@ -1,5 +1,7 @@
 //! Small event-driven Win32 drawing layer. Coordinates are logical pixels.
 //! The buffer is temporary, sized to just the toolbar while a page is live.
+mod site_icon;
+pub(crate) use site_icon::SiteIcon;
 use std::{collections::BTreeMap, ptr::null_mut};
 use windows::{
     core::w,
@@ -86,6 +88,7 @@ pub struct Canvas {
     clip_top: i32,
     origin: (i32, i32),
     fonts: BTreeMap<(i32, bool), HFONT>,
+    large_text: bool,
 }
 impl Drop for Canvas {
     fn drop(&mut self) {
@@ -135,6 +138,7 @@ impl Canvas {
                 clip_top: 0,
                 origin: (0, 0),
                 fonts: BTreeMap::new(),
+                large_text: false,
             }
         }
     }
@@ -351,20 +355,60 @@ impl Canvas {
             GdipDrawLines(self.g, p, points.as_ptr(), points.len() as i32);
         });
     }
+    pub fn with_text_size(mut self, large: bool) -> Self {
+        self.large_text = large;
+        self
+    }
+    fn label_size(&self, size: i32) -> i32 {
+        if self.large_text && (11..=16).contains(&size) {
+            size + 2
+        } else {
+            size
+        }
+    }
+    fn typeface(&mut self, size: i32, bold: bool) -> HFONT {
+        let px = (size as f32 * self.scale).round() as i32;
+        *self
+            .fonts
+            .entry((px, bold))
+            .or_insert_with(|| font(px, bold))
+    }
+    fn extent(&mut self, text: &[u16], size: i32, bold: bool) -> i32 {
+        let face = self.typeface(size, bold);
+        let mut bounds = windows::Win32::Foundation::SIZE::default();
+        unsafe {
+            let prev = SelectObject(self.dc, face.into());
+            let _ = GetTextExtentPoint32W(self.dc, text, &mut bounds);
+            SelectObject(self.dc, prev);
+        }
+        bounds.cx
+    }
+    pub fn measure(&mut self, label: &str, size: i32, bold: bool) -> i32 {
+        let v: Vec<_> = label.encode_utf16().take(128).collect();
+        (self.extent(&v, self.label_size(size), bold) as f32 / self.scale).ceil() as i32
+    }
     pub fn text(&mut self, a: Area, s: &str, size: i32, bold: bool, c: u32, center: bool) {
         if a.w <= 0 || s.is_empty() {
             return;
         }
         unsafe {
-            let px = (size as f32 * self.scale).round() as i32;
-            let f = *self
-                .fonts
-                .entry((px, bold))
-                .or_insert_with(|| font(px, bold));
-            let prev = SelectObject(self.dc, f.into());
             let mut r = a.pixels(self.scale);
-            SetTextColor(self.dc, color(c));
             let mut text: Vec<u16> = s.encode_utf16().collect();
+            let wanted = self.label_size(size).min((a.h - 3).max(size));
+            // Keep a short control name whole at narrow widths. Long document
+            // titles still use the requested size and normal end ellipsis.
+            let fits = |this: &mut Self, px| this.extent(&text, px, bold) <= r.right - r.left;
+            let actual = if wanted > size && text.len() <= 92 && !fits(self, wanted) {
+                (size..wanted)
+                    .rev()
+                    .find(|&n| fits(self, n))
+                    .unwrap_or(wanted)
+            } else {
+                wanted
+            };
+            let face = self.typeface(actual, bold);
+            let prev = SelectObject(self.dc, face.into());
+            SetTextColor(self.dc, color(c));
             let flags = DT_SINGLELINE
                 | DT_VCENTER
                 | DT_END_ELLIPSIS
@@ -562,6 +606,9 @@ impl Canvas {
                 ]);
             }
             "window" => line(&[(-8, -6), (8, -6), (8, 6), (-8, 6), (-8, -6)]),
+            "usage" => {
+                line(&[(-8, 1), (-5, 1), (-2, -6), (2, 6), (5, -1), (8, -1)]);
+            }
             "timer" => {
                 self.arc((x, y + 1), 7, 0., 360., c, 1.6);
                 line(&[(-2, -9), (2, -9)]);
@@ -631,6 +678,8 @@ impl Canvas {
             }
             "up" => line(&[(-4, 2), (0, -2), (4, 2)]),
             "down" => line(&[(-4, -2), (0, 2), (4, -2)]),
+            "prev" => line(&[(3, -6), (-3, 0), (3, 6)]),
+            "next-space" => line(&[(-3, -6), (3, 0), (-3, 6)]),
             "next" => line(&[(-2, -4), (2, 0), (-2, 4)]),
             "check" => line(&[(-6, 0), (-2, 4), (6, -5)]),
             "pause" => {

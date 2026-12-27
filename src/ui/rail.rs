@@ -1,7 +1,7 @@
 use super::organizer::accent;
 use super::*;
 use crate::state::{
-    drag::{FIRST, STEP},
+    drag::{FIRST, ROW_HEIGHT, STEP},
     rail::{Destination, Header},
     Organize as O,
 };
@@ -15,28 +15,77 @@ impl App {
             Action::ToggleRail,
             self.prefs.compact_tabs,
         );
-        let right = limit - 10;
-        if right > 231 {
-            let count = self
-                .tabs
-                .iter()
-                .filter(|t| t.space == self.current().space)
-                .count();
-            let badge = bx(190, 11, 36, 26);
-            p.glass(badge, 8, self.field());
+        let right = limit - 8;
+        let count = self.tabs.len().to_string();
+        let digits = p.measure(&count, 13, true).max(21) + 8;
+        let label = if right - 190 >= p.measure("Search tabs", 14, true) + digits + 44 {
+            "Search tabs"
+        } else {
+            "Tabs"
+        };
+        let full = p.measure(label, 14, true) + digits + 41;
+        let named = self.prefs.tool_names && right >= 190 + full;
+        let badge = bx(
+            190,
+            6,
+            if named {
+                full
+            } else {
+                (digits + 32).min(right - 190)
+            },
+            36,
+        );
+        let hot = self.target(badge, Action::Show(Panel::FindTabs));
+        let active = self.panel == Panel::FindTabs;
+        p.glass(
+            badge,
+            10,
+            if active {
+                TINT
+            } else if hot {
+                HOT
+            } else {
+                self.field()
+            },
+        );
+        p.icon(
+            "search",
+            badge.x + 18,
+            badge.cy(),
+            if active || hot { MINT } else { SOFT },
+        );
+        if named {
             p.text(
-                badge,
-                &count.to_string(),
-                13,
+                bx(badge.x + 35, badge.y, badge.w - digits - 39, badge.h),
+                label,
+                14,
                 true,
-                if self.private { 0xcbbdff } else { MINT },
-                true,
+                self.fg(),
+                false,
             );
         }
-        if right > 292 {
+        let number = bx(badge.x + badge.w - digits - 4, badge.y + 5, digits, 26);
+        if named {
+            p.rounded(number, 8, 0x0f2026);
+        }
+        p.text(
+            number,
+            &count,
+            13,
+            true,
+            if self.private { 0xdbc8ff } else { MINT },
+            true,
+        );
+        let title_x = badge.x + badge.w + 15;
+        if right - title_x > 103 {
+            let label = if hot {
+                "Search all tabs"
+            } else {
+                tip.unwrap_or(&self.current().title)
+            };
             p.text(
-                bx(241, 6, right - 244, 36),
-                tip.unwrap_or(&self.current().title),
+                bx(title_x, 6, right - title_x, 36),
+                label,
                 14,
                 false,
                 SOFT,
@@ -63,9 +112,10 @@ impl App {
         p.fill(bx(0, top, w, bottom - top + 2), base);
         p.fill(bx(w - 1, top, 1, bottom - top + 2), STROKE);
         let split = !narrow && !self.private;
-        let r = bx(9, top + 12, w - 18 - if split { 44 } else { 0 }, 37);
+        let right = if split { 93 } else { 0 };
+        let r = bx(9, top + 10, w - 18 - right, 39);
         if split {
-            let toggle = bx(w - 46, top + 12, 37, 37);
+            let toggle = bx(w - 95, top + 10, 86, 39);
             let hot = self.target(toggle, Action::Show(Panel::Split));
             let on = self.splitting() || self.panel == Panel::Split;
             p.glass(
@@ -81,48 +131,47 @@ impl App {
             );
             p.icon(
                 "split",
-                toggle.mid(),
+                toggle.x + 19,
                 toggle.cy(),
                 if on { MINT } else { SOFT },
+            );
+            p.text(
+                bx(toggle.x + 34, toggle.y, 48, toggle.h),
+                "Split",
+                14,
+                true,
+                if on { MINT } else { self.fg() },
+                false,
             );
         }
         let new = self.target(r, Action::New);
         p.glass(
             r,
             10,
-            if new {
-                HOT
-            } else if self.private {
-                0x282338
+            if self.private {
+                0x423452
+            } else if new {
+                0xb7f5da
             } else {
-                TINT
+                MINT
             },
         );
-        p.icon("new", r.x + 19, r.cy(), ink);
+        let action_ink = if self.private { 0xf2e6ff } else { DEEP };
+        p.icon(
+            "new",
+            if narrow { r.mid() } else { r.x + 19 },
+            r.cy(),
+            action_ink,
+        );
         if !narrow {
             p.text(
-                bx(r.x + 37, r.y, r.w - if r.w >= 156 { 93 } else { 42 }, r.h),
+                bx(r.x + 36, r.y, r.w - 40, r.h),
                 "New tab",
-                14,
+                15,
                 true,
-                ink,
+                action_ink,
                 false,
             );
-            if let Some(cmd) = crate::commands::COMMANDS.iter().find(|cmd| cmd.id == "new") {
-                if let Some(key) = self.prefs.binding(cmd) {
-                    let label = key.label().replace(" + ", " ");
-                    if r.w >= 156 && label.len() <= 7 {
-                        p.text(
-                            bx(r.x + r.w - 56, r.y, 51, r.h),
-                            &label,
-                            12,
-                            false,
-                            SOFT,
-                            true,
-                        );
-                    }
-                }
-            }
         }
         let rail = self.rail();
         let n = rail.rows.len();
@@ -159,7 +208,7 @@ impl App {
                 true,
             );
         } else if !narrow && !self.private {
-            let create = bx(9, top + 54, 108, 28);
+            let create = bx(9, top + 54, 122, 28);
             let hot = self.target(create, Action::Show(Panel::EditGroup(None)));
             if hot {
                 p.glass(create, 8, HOT);
@@ -171,11 +220,11 @@ impl App {
                 if hot { MINT } else { SOFT },
             );
             p.text(
-                bx(create.x + 30, create.y, 78, 28),
+                bx(create.x + 30, create.y, 91, 28),
                 "New group",
-                13,
+                14,
                 true,
-                if hot { MINT } else { 0xb9ccc8 },
+                if hot { MINT } else { self.fg() },
                 false,
             );
             if n <= slots && w >= 208 {
@@ -228,7 +277,7 @@ impl App {
                     matches!(&p.destination,
                     Destination::Append(g) if g == &self.tabs[index].group)
                 });
-                self.group_header(p, bx(8, y, w - 16, 38), index, header, ink, dest);
+                self.group_header(p, bx(8, y, w - 16, ROW_HEIGHT), index, header, ink, dest);
                 continue;
             }
             let inset = if entry.color.is_some() && !narrow {
@@ -239,15 +288,15 @@ impl App {
             if inset != 0 {
                 p.rounded(bx(11, y - 4, 3, STEP), 2, ink);
             }
-            let a = bx(8 + inset, y, w - 16 - inset, 38);
+            let a = bx(8 + inset, y, w - 16 - inset, ROW_HEIGHT);
             let id = self.tabs[index].id;
             let hot = self.target(a, Action::Select(id)) || self.hover == Some(Action::Close(id));
             let active = index == self.sel;
             let bg = if active {
                 if self.private {
-                    0x282337
+                    0x443354
                 } else {
-                    0x15252a
+                    0x183e3a
                 }
             } else if hot {
                 self.field()
@@ -258,7 +307,7 @@ impl App {
                 p.glass(a, 10, bg);
             }
             if active {
-                p.rounded(bx(2, a.y + 8, 3, 22), 2, ink);
+                p.rounded(bx(a.x + 1, a.y + 7, 4, a.h - 14), 2, MINT);
             } else if self.splitting()
                 && self
                     .split_tree()
@@ -267,51 +316,37 @@ impl App {
                 p.rounded(bx(2, a.y + 13, 3, 12), 2, SOFT);
             }
             let t = &self.tabs[index];
-            let (cx, cy) = (a.x + 20, a.cy());
-            if t.pinned {
-                p.icon("pin", cx, cy, ink);
-            } else if t.url.is_empty() {
-                p.logo(cx, cy, 8, bg, ink);
-            } else if t.parked.is_some() {
-                p.icon("game", cx, cy, 0xcbbdff);
-            } else if t.ticket == 0 || t.page.as_ref().is_some_and(|v| v.suspended) {
-                p.icon("pause", cx, cy, SUB);
-            } else {
-                let color = if t.engine == Some(Engine::Servo) {
-                    MINT
-                } else {
-                    0xb1c9f0
-                };
-                let letter = host(&t.url)
-                    .trim_start_matches("www.")
-                    .chars()
-                    .next()
-                    .unwrap_or('·')
-                    .to_uppercase()
-                    .to_string();
-                let icon = bx(cx - 11, cy - 11, 22, 22);
-                p.rounded(
-                    icon,
-                    6,
-                    if t.engine == Some(Engine::Servo) {
-                        TINT
-                    } else {
-                        0x1b2738
-                    },
-                );
-                p.text(icon, &letter, 13, true, color, true);
-            }
+            let (cx, cy) = (a.x + if narrow { a.w / 2 } else { 21 }, a.cy());
+            self.tab_symbol(p, t, (cx, cy), bg, ink);
             if !narrow {
-                let label = t.parked.map(|m| format!("{} · {}", m.name(), t.title));
+                let title = crate::state::finder::title(&t.title);
+                let width = a.w - if active || hot { 73 } else { 46 };
+                let sub = self.tab_detail(t);
+                let label = if title.is_empty() { "New tab" } else { title };
+                let area = if sub.is_empty() {
+                    bx(a.x + 40, a.y, width, a.h)
+                } else {
+                    bx(a.x + 40, a.y + 2, width, 23)
+                };
                 p.text(
-                    bx(a.x + 39, a.y, a.w - 74, a.h),
-                    label.as_deref().unwrap_or(&t.title),
-                    13,
+                    area,
+                    label,
+                    15,
                     active,
-                    if hot || active { self.fg() } else { 0xa7b9b7 },
+                    if hot || active { self.fg() } else { 0xd8e4e6 },
                     false,
                 );
-                let close = bx(w - 40, a.y + 6, 26, 26);
+                if !sub.is_empty() {
+                    p.text(
+                        bx(a.x + 40, a.y + 24, width, 19),
+                        &sub,
+                        12,
+                        false,
+                        if active { 0xb9e6de } else { SOFT },
+                        false,
+                    );
+                }
+                let close = bx(w - 40, a.cy() - 14, 28, 28);
                 let hovered = self.target(close, Action::Close(id));
                 if hovered {
                     p.glass(close, 7, HOT);
@@ -339,12 +374,16 @@ impl App {
                 p.circle(x as f32, y as f32, 3., color);
             }
         }
-        let y = bottom - 52;
         let y = if self.private {
-            y
+            bottom - 52
         } else {
-            self.spaces_button(p, bx(9, y, w - 18, 38), narrow);
-            y - 46
+            let row = if narrow {
+                bx(3, bottom - 68, w - 6, 60)
+            } else {
+                bx(9, bottom - 62, w - 18, 50)
+            };
+            self.spaces_button(p, row, narrow);
+            bottom - 111
         };
         p.fill(bx(12, y - 9, w - 24, 1), STROKE);
         if narrow && n > slots {
@@ -384,9 +423,9 @@ impl App {
                 p.text(
                     bx(r.x + 38, y, r.w - 70, r.h),
                     if close { "Close tab" } else { "Saved groups" },
-                    13,
-                    false,
-                    if hot { ink } else { 0xb5c5c3 },
+                    14,
+                    true,
+                    if hot { ink } else { 0xd4e0e1 },
                     false,
                 );
                 if !close {
@@ -430,7 +469,7 @@ impl App {
         }
         p.glass(if dest { a.inner(2) } else { a }, 9, bg);
         if selected {
-            p.rounded(bx(2, a.y + 8, 3, 22), 2, ink);
+            p.rounded(bx(2, a.y + 6, 4, a.h - 12), 2, ink);
         }
         let arrow = if header.collapsed { "next" } else { "down" };
         if a.w < 84 {
@@ -448,31 +487,26 @@ impl App {
         let right = a.x + a.w;
         p.icon(arrow, a.x + 14, a.cy(), ink);
         p.text(
-            bx(a.x + 27, a.y, a.w - 121, 38),
+            bx(a.x + 27, a.y, a.w - 121, a.h),
             &group,
-            14,
+            15,
             true,
             ink,
             false,
         );
-        p.text(
-            bx(right - 93, a.y, 30, 38),
-            &header.count.to_string(),
-            12,
-            true,
-            ink,
-            true,
-        );
+        let count_box = bx(right - 93, a.cy() - 12, 28, 24);
+        p.rounded(count_box, 7, self.field());
+        p.text(count_box, &header.count.to_string(), 13, true, ink, true);
         self.icon_button(
             p,
-            bx(right - 62, a.y + 4, 29, 30),
+            bx(right - 62, a.cy() - 16, 29, 32),
             "new",
             Action::Organize(O::NewTabIn(group.clone())),
             false,
         );
         self.icon_button(
             p,
-            bx(right - 32, a.y + 4, 29, 30),
+            bx(right - 32, a.cy() - 16, 29, 32),
             "more",
             Action::Organize(O::EditGroup(group)),
             false,

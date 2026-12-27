@@ -5,6 +5,7 @@ mod budget;
 mod display;
 pub use display::Display;
 mod timer;
+pub(crate) mod usage;
 use crate::model::{self, write_atomic};
 pub use alarm::{Alarm, Tone, Voice};
 pub use budget::{Budget, GameJob};

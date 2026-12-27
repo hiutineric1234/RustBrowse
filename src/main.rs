@@ -4,6 +4,7 @@ mod chromium;
 mod commands;
 mod default_browser;
 mod edit;
+mod hints;
 mod keys;
 mod model;
 mod music;
@@ -179,6 +180,8 @@ fn init() -> Result<(), String> {
                 prefs.search,
                 prefs.compact_tabs,
                 prefs.hover_tabs,
+                prefs.large_text,
+                prefs.tool_names,
                 prefs.keys,
             )
         });
@@ -246,14 +249,16 @@ fn init() -> Result<(), String> {
             None,
         )
         .map_err(|e| e.to_string())?;
-        edit::install(edit)?;
+        edit::install(edit, false)?;
         let mut app = App::new(hwnd, edit, base, play, private)?;
         app.game.init(test, play, &argv);
-        if let Some((search, compact, hover, keys)) = choices {
+        if let Some((search, compact, hover, large_text, tool_names, keys)) = choices {
             app.prefs.keys = keys;
             app.prefs.search = search;
             app.prefs.compact_tabs = compact;
             app.prefs.hover_tabs = hover;
+            app.prefs.large_text = large_text;
+            app.prefs.tool_names = tool_names;
         }
         #[cfg(debug_assertions)]
         if test && !argv.iter().any(|a| a == "--game-child") {
@@ -280,6 +285,7 @@ fn init() -> Result<(), String> {
         post(hwnd, Event::Layout);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            hints::relay(&msg);
             if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                 let key = msg.wParam.0 as u32;
                 // The settings window captures only its own keys. A selected
@@ -310,9 +316,32 @@ fn init() -> Result<(), String> {
                     edit::select_all(msg.hwnd);
                     continue;
                 }
+                // Navigate search results only inside the focused popup
+                // editor. The IME has already had priority above.
+                let find_key = form
+                    && matches!(key, 13 | 0x26 | 0x28 | 0x21 | 0x22)
+                    && GetKeyState(VK_CONTROL.0 as i32) >= 0
+                    && GetKeyState(VK_MENU.0 as i32) >= 0
+                    && GetKeyState(VK_SHIFT.0 as i32) >= 0
+                    && DATA.with(|d| {
+                        d.borrow()
+                            .as_ref()
+                            .is_some_and(|a| a.panel == Panel::FindTabs)
+                    });
                 let action = match key {
+                    _ if find_key => {
+                        use state::finder::Command as F;
+                        Some(Action::Find(match key {
+                            0x26 => F::Move(-1),
+                            0x28 => F::Move(1),
+                            0x21 => F::Page(-1),
+                            0x22 => F::Page(1),
+                            _ => F::Enter,
+                        }))
+                    }
                     13 if form => DATA.with(|d| {
                         d.borrow().as_ref().map(|a| match a.panel {
+                            Panel::FindTabs => Action::Find(state::finder::Command::Enter),
                             Panel::EditSpace(_) => Action::Organize(state::Organize::SaveSpace),
                             Panel::EditGroup(_) => Action::Organize(state::Organize::CommitGroup),
                             _ => Action::NewGroup,
@@ -391,6 +420,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         #[cfg(debug_assertions)]
         probe::game::SAMPLE => {
             post(hwnd, Event::GameSample(wp.0 as u32));
+            return LRESULT(0);
+        }
+        state::game::USAGE_REPORT => {
+            post(hwnd, Event::PlayUsage(HWND(lp.0 as _), wp.0));
             return LRESULT(0);
         }
         state::game::MESSAGE => {
@@ -538,6 +571,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             | Panel::Sites
                             | Panel::Addons
                             | Panel::Tools
+                            | Panel::FindTabs
+                            | Panel::GameUsage
                             | Panel::Archive
                             | Panel::Sources
                     ) {
@@ -586,7 +621,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         && a.rail_width() == 56
                         && (0..56).contains(&x)
                         && y >= a.header()
-                        && y < a.h;
+                        // Don't move the two space arrows (or the close/scroll
+                        // controls) out from under a pointer about to click.
+                        && y < a.h - a.rail_footer();
                     if peek != a.peek_rail {
                         post(hwnd, Event::RailPeek(peek));
                     }

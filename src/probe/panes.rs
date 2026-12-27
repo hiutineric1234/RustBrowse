@@ -66,7 +66,43 @@ impl Probe {
             326 if Self::visible_panes(a, 4)
                 && edit::submitted_text(a.edit) == Some(a.current().url.clone()) =>
             {
-                self.end(a, "PASS");
+                self.ticket = a.current().ticket;
+                self.baseline = a.tabs[1].ticket;
+                event(Action::Show(Panel::FindTabs));
+                self.advance(327, "Search for another visible pane");
+            }
+            327 if a.panel == Panel::FindTabs && Self::visible_panes(a, 4) => {
+                self.advance(328, "Activate the second pane with Enter");
+                self.type_name(a, "Project notebook");
+            }
+            328 if a.current().ticket == self.baseline && Self::visible_panes(a, 4) => {
+                event(Action::CloseCurrent);
+                self.advance(329, "Close one of the four visible tabs");
+            }
+            329 if Self::visible_panes(a, 3) && a.can_reopen() => {
+                event(Action::Reopen);
+                self.advance(324, "Restore its exact pane with a fresh controller");
+            }
+            324 if Self::visible_panes(a, 4)
+                && a.sel == 1
+                && a.tabs.len() == 4
+                && a.tabs[3].ticket == self.ticket
+                && a.current().ticket != self.baseline =>
+            {
+                let expected: split::Layouts =
+                    serde_json::from_slice(&fs::read(a.base.join("pane-layout.json")).unwrap())
+                        .unwrap();
+                let view = expected[&0].plan(paint::bx(
+                    a.rail_width(),
+                    a.header(),
+                    a.w - a.rail_width(),
+                    a.h - a.header(),
+                ));
+                if (0..4).any(|i| view.content(i as u64) != Some(tile(i))) {
+                    self.end(a, "FAIL reopened split geometry");
+                } else {
+                    self.end(a, "PASS");
+                }
             }
             320 => {
                 event(Action::Go(format!("{}pane-1", self.server)));
