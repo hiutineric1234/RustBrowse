@@ -1,0 +1,13 @@
+{
+  "format": "sable-transfer",
+  "version": 1,
+  "items": [
+    { "kind": "bookmark", "url": "https://example.org/notes", "title": "Design notes", "group": "Bookmarks bar / Studio" },
+    { "kind": "open", "url": "https://example.org/colors", "title": "Colour studies", "group": "Window 1 · Studio", "color": "green" },
+    { "kind": "open", "url": "https://example.org/type", "title": "Typography", "group": "Window 1 · Studio", "color": "green", "selected": true },
+    { "kind": "recent", "url": "https://example.org/mood", "title": "Mood board", "group": "Recently closed" },
+    { "kind": "history", "url": "https://en.wikipedia.org/wiki/Science", "title": "Science", "visits": 8, "stamp": 1704089000123 },
+    { "kind": "reading", "url": "https://example.org/reading", "title": "週末閱讀", "read": true },
+    { "kind": "top", "url": "https://example.org/", "title": "Example" }
+  ]
+}

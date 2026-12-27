@@ -1,0 +1,66 @@
+param([switch]$Fetch,[switch]$TestBuild)
+$ErrorActionPreference='Stop'
+Set-Location (Split-Path $PSScriptRoot)
+$root=$PWD.Path
+$java=if ($env:JAVA_HOME) {$env:JAVA_HOME} else {"$env:ProgramFiles/Android/Android Studio/jbr"}
+$sdk=if ($env:ANDROID_HOME) {$env:ANDROID_HOME} else {"$HOME/AppData/Local/Android/Sdk"}
+$env:JAVA_HOME=$java
+$env:PATH="$java/bin;$env:PATH"
+$bt=(Get-ChildItem -Directory -LiteralPath "$sdk/build-tools" | Where-Object Name -Like '36*' | Sort-Object Name -Descending | Select-Object -First 1).FullName
+$platform=(Get-ChildItem -Directory -LiteralPath "$sdk/platforms" | Where-Object Name -Like 'android-36*' | Sort-Object Name -Descending | Select-Object -First 1).FullName
+$android="$platform/android.jar"
+if(!(Test-Path -LiteralPath $android) -or !(Test-Path -LiteralPath "$java/bin/javac.exe")) { throw "Install API 36, build-tools 36.x and a recent JDK" }
+$zxing="$root/.tools/downloads/zxing.jar"
+$dest="$root/dist"
+$out="$root/target/mobile"
+$app="$root/android/app/src/main"
+$keys="$root/.tools/signing"
+New-Item -ItemType Directory -Force -Path "$out/classes","$out/gen","$out/dex",$keys,$dest,"$root/.tools/downloads" | Out-Null
+if ($Fetch -and !(Test-Path -LiteralPath $zxing)){
+    curl.exe -fsSL --retry 3 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar' -o $zxing
+}
+if((Get-FileHash -LiteralPath $zxing).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82'){throw 'ZXing checksum error'}
+function Assert-SableAndroidStep([string]$step) { if($LASTEXITCODE -ne 0){throw "Android step failed - $step"} }
+& "$bt/aapt2.exe" compile --dir "$app/res" -o "$out/res.zip"
+Assert-SableAndroidStep Compile
+$apk="$dest/Sable-Android.apk"
+$manifest="$app/AndroidManifest.xml"
+$assets=if($TestBuild){"$out/test-assets"}else{"$out/release-assets"}
+New-Item -ItemType Directory -Path $assets -Force | Out-Null
+Copy-Item -LiteralPath "$root/third-party/Apache-2.0.txt" -Destination "$assets/ZXing-Apache-2.0.txt"
+if($TestBuild) {
+    Copy-Item -LiteralPath "$root/tests/transfer-sample.json" -Destination $assets
+    $apk="$out/Sable-Test.apk"
+    $manifest="$out/test-manifest.xml"
+    (Get-Content -Raw "$app/AndroidManifest.xml").Replace('<application ','<application android:debuggable="true" ').Replace('</application>','<activity android:name=".Probe" android:exported="true"/></application>') | Set-Content $manifest
+}
+& "$bt/aapt2.exe" link -I $android -A $assets -o "$out/base.apk" --java "$out/gen" --manifest $manifest "$out/res.zip"
+Assert-SableAndroidStep Link
+$files=Get-ChildItem -Path "$app/java","$out/gen" -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName
+if($TestBuild){$files+="$root/tests/Probe.java"}
+$classes=if($TestBuild){"$out/probe-classes"}else{"$out/classes"}
+New-Item -ItemType Directory -Path $classes -Force | Out-Null
+& "$java/bin/javac.exe" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath $android -classpath "$zxing;$bt/core-lambda-stubs.jar" -d $classes @files
+Assert-SableAndroidStep Java
+& "$java/bin/jar.exe" "-J-Djava.io.tmpdir=$out" cf "$out/app.jar" -C $classes .
+Assert-SableAndroidStep Jar
+& "$java/bin/java.exe" -cp "$bt/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --release --lib $android --output "$out/dex" "$out/app.jar" $zxing
+Assert-SableAndroidStep Dex
+& "$java/bin/jar.exe" "-J-Djava.io.tmpdir=$out" uf "$out/base.apk" -C "$out/dex" classes.dex
+Assert-SableAndroidStep Pack
+& "$bt/zipalign.exe" -f -p 4 "$out/base.apk" "$out/aligned.apk"
+Assert-SableAndroidStep Align
+$store="$keys/sable.jks"
+if(!(Test-Path -LiteralPath $store)){
+    $bytes=[byte[]]::new(32)
+    [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    [Convert]::ToBase64String($bytes) | Set-Content -LiteralPath "$keys/local-password" -NoNewline
+    & "$java/bin/keytool.exe" -genkeypair -noprompt -keystore $store -alias sable -dname 'CN=Sable Local Build' -keyalg RSA -keysize 3072 -validity 10000 -storepass:file "$keys/local-password" -keypass:file "$keys/local-password"
+    Assert-SableAndroidStep Key
+}
+& "$java/bin/java.exe" -jar "$bt/lib/apksigner.jar" sign --ks $store --ks-key-alias sable --ks-pass "file:$keys/local-password" --out $apk "$out/aligned.apk"
+Assert-SableAndroidStep Sign
+& "$java/bin/java.exe" -jar "$bt/lib/apksigner.jar" verify --verbose $apk
+Assert-SableAndroidStep Verify
+& "$bt/aapt.exe" dump badging $apk | Select-String "package:|sdkVersion|launchable-activity|uses-permission"
+Get-Item $apk | Format-Table Name,Length

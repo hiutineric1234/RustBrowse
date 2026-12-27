@@ -1,0 +1,32 @@
+$ErrorActionPreference="Stop"
+Set-Location (Split-Path $PSScriptRoot)
+. ./scripts/Rust.ps1
+cargo build --offline --locked --message-format short
+if($LASTEXITCODE){throw 'Compile failed'}
+$loader=Get-ChildItem -Path .tools/cargo/registry/src/*/webview2-com-sys-0.39.1/x64/WebView2Loader.dll | Select-Object -First 1
+Copy-Item -LiteralPath $loader.FullName -Destination target/debug -Force
+New-Item -ItemType Directory -Path test-results -Force | Out-Null
+$start=[DateTime]::Now
+# Run the interactive browser itself in the foreground to inspect the live render.
+& ./target/debug/sable.exe --sable-probe --play | Out-Null
+$playExit=$LASTEXITCODE
+Get-Content test-results/play.log
+if($playExit -ne 0 -or (Get-Content test-results/play.log -Tail 1) -notlike '* PASS'){throw "Play test failed, exit $playExit"}
+& ./target/debug/sable.exe --sable-probe | Out-Null
+$exit=$LASTEXITCODE
+if($exit -eq 0 -and (Get-Content test-results/desktop.log -Tail 1) -like '* PASS'){
+    $restartId=[UInt32](Get-Content test-results/test-pid.txt -Raw)
+    & ./target/debug/sable.exe "--sable-resume=$restartId" | Out-Null
+    $exit=$LASTEXITCODE
+    if (!(Test-Path test-results/reopen.log) -or (Get-Item test-results/reopen.log).LastWriteTime -lt $start){throw "The reopened window failed to start"}
+    Get-Content test-results/reopen.log
+    if((Get-Content test-results/reopen.log -Tail 1) -notlike '* PASS'){throw 'Restore / memory saver test failed'}
+}
+Add-Type -AssemblyName System.Drawing
+foreach($bmp in Get-ChildItem -LiteralPath test-results -Filter '*.bmp' | Where-Object LastWriteTime -GE $start){
+    $frame=[System.Drawing.Image]::FromFile($bmp.FullName)
+    try { $frame.Save([IO.Path]::ChangeExtension($bmp.FullName,'.png'),[System.Drawing.Imaging.ImageFormat]::Png) }
+    finally { $frame.Dispose() }
+}
+Get-Content test-results/desktop.log
+if ($exit -ne 0 -or (Get-Content test-results/desktop.log -Tail 1) -notlike '* PASS'){throw "Sable UI test failed, exit $($exit)"}

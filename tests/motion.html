@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="UTF-8">
+<title>Waiting for the first frame</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{background:#08101a;color:#dcfff2;font:15px system-ui;margin:0;height:100%}
+  canvas{width:100%;height:100%;display:block}
+  p{position:absolute;left:4%;top:3%;font-weight:500;letter-spacing:.1em}
+</style>
+<canvas></canvas>
+<p>ORBIT &nbsp; / &nbsp; LOCAL RENDER TEST</p>
+<script>
+const canvas = document.querySelector('canvas');
+const g = canvas.getContext('2d');
+function resize() {
+  canvas.width = innerWidth * devicePixelRatio;
+  canvas.height = innerHeight * devicePixelRatio;
+}
+resize();
+addEventListener('resize', resize);
+let frames = 0, last = 0;
+function draw(ms) {
+  const w = canvas.width, h = canvas.height;
+  g.fillStyle = '#08101a';
+  g.fillRect(0,0,w,h);
+  g.save();
+  g.translate(w/2,h/2);
+  g.rotate(-0.27);
+  g.scale(Math.min(w,h)/720, Math.min(w,h)/720);
+  for (let i=0;i<48;i++) {
+    const theta = (i * 2.4) + ms*.00012;
+    const x = Math.cos(theta)*(370+i*5), y = Math.sin(theta)*(210+i*4);
+    g.fillStyle = '#47666a';
+    g.beginPath();g.arc(x,y,1+i%2,0,2*Math.PI);g.fill();
+  }
+  for (let i=1;i<=8;i++) {
+    const radius=50+43*i;
+    const t=ms * .003/(1+i*.37) + i*3;
+    g.strokeStyle='#243d4b';g.lineWidth=1.5;
+    g.beginPath();g.ellipse(0,0,radius,.55*radius,0,0,Math.PI*2);g.stroke();
+    g.strokeStyle=i%2===0?'#a3f5d0':'#b1a0fa';g.lineWidth=3;
+    g.beginPath();g.ellipse(0,0,radius,.55*radius,0,t-.4,t);g.stroke();
+    g.fillStyle=g.strokeStyle;g.beginPath();
+    g.arc(Math.cos(t)*radius,Math.sin(t)*radius*.55,4+i*.75,0,Math.PI*2);g.fill();
+  }
+  g.restore();
+  frames++;
+  if (ms-last>160) {document.title='Orbit frame '+frames;last=ms;}
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>

@@ -1,0 +1,91 @@
+Sable 0.1  |  Windows x64
+==========================
+
+解壓成個 Sable-Windows 資料夾，保留 servo 同 WebView2Loader.dll，再開 Sable.exe。
+首次開新分頁會用原生介面。啟動時只會載入上次選中嘅網頁，其餘分頁撳開先載入。
+
+左上角 Main 或 Ctrl+G 可新增群組、移動目前分頁同儲存整組分頁。
+撳 Ctrl+S 會儲存當前群組，之後可喺 Saved 重開副本。
+重開時會還原分頁、網址同選中位置。表格內容、播放進度同上一頁紀錄唔保證保留。
+
+右上角 Auto 可切換引擎。On 用 Chromium，Off 用實驗版 Servo。
+建議影片、外掛同複雜網站用 On。Servo 唔適合登入敏感網站。
+用最上面 Sable 嘅 + 加分頁。Servo 內層分頁只跟最後讀到嘅網址。
+OLED 可隨時切換。唔係所有網站都會跟深色設定。
+開網頁後撳網址列旁邊嘅四角圖示或 F11 進入全螢幕。撳 Esc、F11 或移動滑鼠至
+畫面頂部中央，撳 Exit full screen 退出。離開目前網站時會自動顯示工具列。
+Android 版用 ••• → 全螢幕，按手機返回鍵或返回手勢退出。
+
+要裝外掛，先開 Chromium 網頁，撳右上角 ••• → Extensions → Load unpacked…
+只揀你信任、包含 manifest.json 嘅資料夾，保留原資料夾，再重新載入網頁。
+唔支援直接從 Chrome Web Store 安裝，依賴 Chrome 工具列嘅功能可能用唔到。
+
+同步時將兩部裝置連到同一個私人網絡。電腦撳 Sync，手機開 Library → Scan to sync。
+確認電腦地址先同步。QR 碼只用一次，兩分鐘後過期。只同步書籤及 Shared tabs。
+刪除都會同步。網址有機會包含私人資料，唔好分享 QR 碼或含敏感資料嘅連結。
+
+Quick reference
+---------------
+
+Extract the entire folder and run Sable.exe. Keep WebView2Loader.dll and servo beside it.
+Chromium uses the installed Microsoft Edge WebView2 Runtime.
+If the runtime is missing, see https://developer.microsoft.com/microsoft-edge/webview2/
+Keep this preview away from sensitive accounts, especially in Servo mode.
+
+Ctrl+L         Focus the address bar
+Ctrl+T / W     New tab or close the current tab
+Ctrl+Tab       Select the next tab in this group
+Ctrl+G / S     Manage groups or save a copy of this group
+Ctrl+D / B     Toggle the bookmark or open the library
+Ctrl+Shift+M   Choose Auto, Off (Servo) or On (Chromium)
+Ctrl+Shift+O   Toggle OLED appearance
+Ctrl+Shift+S   Start a one-time sync session
+F11            Toggle full screen on a loaded page
+Esc            Leave full screen. Move to the top center for the exit button.
+
+Shortcuts apply while Sable or Chromium has focus. Servo has its own navigation controls.
+Prefer Sable's top tab strip for saved sessions. A Servo tab records its last observed address.
+In ••• choose Unload other tabs to free inactive pages. This may lose unsaved work.
+Local tab and library data lives under %LOCALAPPDATA%\Sable. URLs are stored as plain text.
+Only bookmarks and links explicitly added to Shared tabs are exchanged with Android.
+
+Sable Play  |  網遊獨立視窗
+---------------------------
+
+開 Sable Play.exe，或者喺 Sable 撳 Play。轉過去只會帶網址，遊戲進度可能要重新載入。
+Play 有獨立嘅 WebView2 資料夾，唔會同步普通瀏覽器嘅登入狀態、外掛同分頁。
+撳右上角 Focus 揀模式。Ctrl+Shift+A 在 Focus 同 AFK 之間切換。
+開啟 Start games in full screen，下次開新遊戲或重開 Play 就會自動全螢幕。
+全螢幕同 AFK 獨立設定。手動切換到 AFK 或 Pause 時會先退出全螢幕。
+Focus 顯示遊戲，保持一般記憶體目標。AFK 隱藏畫面，降低記憶體目標，可選擇靜音。
+Pause 會要求暫停網頁。部分網遊進入背景就會停進度或斷線。
+Auto AFK 預設關閉。撳掣輪流選擇最小化、離開 1 分鐘、離開 5 分鐘或關閉。
+自動 AFK 會喺還原或返回視窗時恢復。手動模式要自己撳 Resume game。
+Play 只開一頁，會阻擋彈出視窗。需要彈出登入嘅網站建議用一般瀏覽器。
+
+Browser transfer  |  搬移資料
+------------------------------
+
+只搬書籤可直接選 Chrome 匯出嘅 HTML。亦支援 Chromium Bookmarks 檔或 Google 瀏覽紀錄 JSON。
+如要匯出更多資料，喺原有 Chromium 瀏覽器嘅擴充功能頁開 Developer mode，
+用 Load unpacked 揀解壓後嘅 Sable Transfer 資料夾。撳外掛圖示打開匯出頁。
+揀需要嘅類別，撳 Review transfer，核對數量後 Save file。
+Windows 版用 Ctrl+Shift+B → Choose file 揀檔案。再揀類別並確認匯入。
+開啟中同最近關閉嘅分頁會加到 Ctrl+G → Saved。Ctrl+H 搜尋已匯入嘅瀏覽紀錄。
+Android 版喺 Library → Import → Choose file 揀 Sable Transfer JSON 檔案。
+每條連結嘅 ••• 可加入書籤、共享分頁或將同一資料夾儲存為群組。
+搬移檔案包含私人網址，請小心保管。唔包括密碼、Cookie、付款資料或無痕視窗。
+
+Open Sable Play.exe directly or choose Play in Sable. Select Focus, AFK or Pause in the top bar.
+Ctrl+Shift+P opens Play from Sable. Ctrl+Shift+A toggles AFK inside Play.
+Choose Start games in full screen to enter full screen when a game opens or is restored.
+On Android select ••• → Full screen. Use the Back gesture or button to return.
+AFK hides rendering and lowers the memory target. Pause requests suspension.
+The game may stop progressing or disconnect in either mode. Automatic AFK is off by default.
+
+For the full transfer, load the Sable Transfer folder as an unpacked extension in your old browser.
+Review your selection, save the local JSON and remove the extension when finished.
+In Sable press Ctrl+Shift+B and Choose file. On Android use Library → Import.
+Ctrl+H searches imported history on this PC. Imported open and recent tabs appear in Saved groups.
+Keep transfer files private. Clear removes the local import index. Separate copies saved to groups
+and the synced library remain until you remove them there.
