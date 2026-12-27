@@ -12,7 +12,7 @@ impl Probe {
             );
         }
     }
-    fn click_setting(&mut self, a: &App, action: Action) -> bool {
+    pub(super) fn click_setting(&mut self, a: &App, action: Action) -> bool {
         let Some(w) = a.settings.as_ref() else {
             self.end(a, "FAIL settings window missing");
             return false;
@@ -102,6 +102,38 @@ impl Probe {
             }
             410 if showing(S::Performance) => {
                 self.snap_settings(a, "settings-performance");
+                if self.click_setting(a, prefs(S::Play)) {
+                    self.advance(416, "Open Play settings without leaving Settings");
+                }
+            }
+            416 if showing(S::Play) => {
+                self.snap_settings(a, "settings-play");
+                if self.click_setting(a, Action::AfkTrigger) {
+                    self.advance(417, "Choose automatic AFK on minimize");
+                }
+            }
+            417 if a
+                .settings
+                .as_ref()
+                .is_some_and(|w| w.play.trigger == player::Trigger::Minimize) =>
+            {
+                if self.click_setting(a, Action::AutoFull) {
+                    self.advance(418, "Enable full screen for the next standalone game");
+                }
+            }
+            418 if a
+                .settings
+                .as_ref()
+                .is_some_and(|w| w.play.fullscreen_on_start) =>
+            {
+                let saved = player::Player::new(&a.base.join("Play"));
+                if !saved.options.fullscreen_on_start
+                    || saved.options.trigger != player::Trigger::Minimize
+                    || player::Player::new(&a.base).options.fullscreen_on_start
+                {
+                    self.end(a, "FAIL separate Play preference storage");
+                    return;
+                }
                 Self::settings_key(a, VK_ESCAPE.0);
                 self.advance(411, "Dismiss only the settings window");
             }

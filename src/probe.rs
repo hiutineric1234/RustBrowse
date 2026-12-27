@@ -9,6 +9,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+pub mod game;
 mod panes;
 mod popups;
 mod preferences;
@@ -118,11 +119,14 @@ impl Probe {
         }
         let windows = std::env::args().any(|arg| arg == "--windows-only");
         let panes = std::env::args().any(|arg| arg == "--panes-only");
+        let game = std::env::args().any(|arg| arg == "--game-only");
         let features = std::env::args().any(|arg| arg == "--features-only");
         let log = File::create(folder.join(if ext_test {
             "extension-test.log"
         } else if app.private {
             "incognito.log"
+        } else if game {
+            "game.log"
         } else if panes {
             "panes.log"
         } else if windows {
@@ -140,7 +144,7 @@ impl Probe {
         let port = if resume {
             let url = url::Url::parse(&app.current().url).unwrap();
             assert_eq!(url.host_str(), Some("127.0.0.1"));
-            assert_eq!(url.path(), "/another");
+            assert_eq!(url.path(), if panes { "/pane-4" } else { "/another" });
             url.port().unwrap()
         } else {
             0
@@ -193,6 +197,10 @@ impl Probe {
                 201
             } else if app.private {
                 90
+            } else if game {
+                330
+            } else if resume && panes {
+                325
             } else if panes {
                 320
             } else if windows {
@@ -430,9 +438,10 @@ impl Probe {
             .unwrap_or(0);
         match self.phase {
             220..=229 | 250..=259 => self.popup_probe(a),
-            230..=249 | 2280 | 2380 => self.window_modes(a),
+            230..=249 | 2280 | 2380 | 2490..=2493 => self.window_modes(a),
             260..=289 => self.space_probe(a),
             290..=329 => self.pane_probe(a),
+            330..=399 => self.game_probe(a),
             400..=414 | 416..=426 => self.settings_probe(a),
             201 => {
                 event(Action::Go(self.server.clone()));

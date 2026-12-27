@@ -91,7 +91,8 @@ impl Tool {
             Saver if a.prefs.saver => "On · 45s",
             Oled | Saver => "Off",
             Unload => "Keep links",
-            Isolated => "Separate login",
+            Play | Isolated => "Separate login",
+            TabPlay => "Keep sign-in",
             _ => "",
         };
         (cmd.title.into(), cmd.icon, hint.into(), cmd.action.clone())

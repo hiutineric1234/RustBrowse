@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    model::{sensitive, web},
-    router,
-};
+use crate::model::{sensitive, web};
 
 impl App {
     pub(super) fn engine_menu_ui(&mut self, p: &mut Canvas, w: i32, h: i32) {
@@ -216,15 +213,7 @@ impl App {
                 }
             }
             Panel::ConfirmTab(_, url, choice) => {
-                let next = router::for_tab(
-                    &self.prefs,
-                    self.prefs.mode,
-                    &host(&url),
-                    choice,
-                    false,
-                    false,
-                )
-                .engine;
+                let next = self.requested_engine(&url, choice).engine;
                 let title = format!("Switch this tab to {}?", next.label());
                 let detail = if self.current().opener.is_some() {
                     "Reloading disconnects this tab from its opening page."

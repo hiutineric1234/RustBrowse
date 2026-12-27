@@ -8,16 +8,18 @@ pub enum Section {
     General,
     Appearance,
     Performance,
+    Play,
     Toolbar,
     Shortcuts,
     Data,
     Reset,
 }
 impl Section {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Appearance,
         Self::Performance,
+        Self::Play,
         Self::Toolbar,
         Self::Shortcuts,
         Self::Data,
@@ -27,6 +29,7 @@ impl Section {
             Self::General => ("General", "globe"),
             Self::Appearance => ("Appearance", "moon"),
             Self::Performance => ("Performance", "leaf"),
+            Self::Play => ("Play window", "game"),
             Self::Toolbar => ("Toolbar", "pin"),
             Self::Shortcuts => ("Shortcuts", "keyboard"),
             Self::Data => ("Data and sync", "sync"),
@@ -41,6 +44,7 @@ pub struct Window {
     pub scroll: usize,
     pub capture: Option<usize>,
     pub message: Option<String>,
+    pub play: player::Options,
     pub hits: Vec<(Area, Action)>,
     pub hover: Option<Action>,
     pressed: Option<Action>,
@@ -111,6 +115,7 @@ impl Window {
                 scroll: 0,
                 capture: None,
                 message: None,
+                play: player::Options::default(),
                 hits: vec![],
                 hover: None,
                 pressed: None,
@@ -123,6 +128,12 @@ impl Window {
     pub fn refresh(&self) {
         unsafe {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+    pub(crate) fn refresh_play(&mut self, base: &std::path::Path) {
+        if self.section == Section::Play {
+            self.play = player::Player::new(&base.join("Play")).options;
+            self.refresh();
         }
     }
     fn navigate(&mut self, section: Section) {
@@ -230,6 +241,9 @@ impl App {
             self.settings = Some(w);
             hwnd
         };
+        if let Some(w) = &mut self.settings {
+            w.refresh_play(&self.base);
+        }
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(hwnd);
@@ -254,7 +268,23 @@ impl App {
         w.message = None;
         let binding = w.section == Section::Shortcuts;
         match a {
-            Action::Configure(section) => w.navigate(section),
+            Action::Configure(section) => {
+                w.navigate(section);
+                w.refresh_play(&self.base);
+            }
+            Action::AfkSound | Action::AfkTrigger | Action::AutoFull | Action::GameCpu
+                if w.section == Section::Play =>
+            {
+                let base = self.base.join("Play");
+                let mut game = player::Player::new(&base);
+                match a.change_play_option(&mut game, &base) {
+                    Ok(()) => {
+                        w.play = game.options;
+                        self.notify_options_changed();
+                    }
+                    Err(e) => w.message = Some(e),
+                }
+            }
             Action::ExitPanel => return,
             Action::SetSearch(search) => {
                 self.prefs.search = search;

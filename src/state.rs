@@ -16,6 +16,7 @@ use windows::Win32::Graphics::Dwm::*;
 mod child;
 mod confirmation;
 mod extensions;
+pub mod game;
 mod home;
 mod navigation;
 mod organize;
@@ -38,7 +39,6 @@ pub enum Panel {
     Profiles,
     Music,
     Volume,
-    LaunchPlay,
     ReloadForPlay,
     LeavePlay,
     Import,
@@ -83,6 +83,9 @@ pub enum Action {
     EndPrivate,
     Sound(music::Control),
     Play,
+    GameWindow,
+    PlayLeft,
+    PopOut,
     AfkKey,
     SetProfile(Profile),
     AfkSound,
@@ -206,8 +209,12 @@ pub enum Event {
     Environment(u64, Result<chromium::Environment, String>),
     Created(u64, Result<chromium::Page, String>),
     Exited(u32),
+    Game(game::Signal, HWND),
+    #[cfg(debug_assertions)]
+    GameSample(u32),
     Preference(Action),
     PageFocus(u64),
+    BrowserFocus,
     RailPeek(bool),
     SplitChanged,
     Title(u64, String),
@@ -247,6 +254,7 @@ pub struct Tab {
     pub error: Option<String>,
     pub hidden: Option<Instant>,
     pub parked: Option<Profile>,
+    pub held_for_game: bool,
     pub volume: music::Volume,
     boost_id: u64,
     pub applied: u16,
@@ -268,6 +276,7 @@ pub struct App {
     pub player: Option<Player>,
     pub isolated: bool,
     pub game_job: Option<player::GameJob>,
+    pub game: game::Bridge,
     pub private: bool,
     pub music: music::Music,
     pub prefs: Prefs,
@@ -387,6 +396,7 @@ impl App {
             player,
             isolated: play,
             // Install the Play-only job before creating its WebView2 environment.
+            game: Default::default(),
             game_job: if play {
                 player::GameJob::create().ok()
             } else {
@@ -542,6 +552,12 @@ impl App {
     pub fn header(&self) -> i32 {
         if self.fullscreen.is_some() {
             0
+        } else if self.game.docked() {
+            if self.resting() || !self.panel.shows_page() {
+                44
+            } else {
+                82
+            }
         } else if self.player.is_some() {
             60
         } else if self.in_servo() && !self.splitting() && self.panel.shows_page() {
@@ -586,6 +602,9 @@ impl App {
         }
     }
     pub fn address_rect(&self) -> Area {
+        if self.game.docked() {
+            return bx(39, 43, (self.w - 81).max(75), 33);
+        }
         if self.player.is_some() && (!self.home() || self.top_edit) {
             return bx(227, 10, self.w - 399, 40);
         }
@@ -662,8 +681,9 @@ impl App {
             if GetClientRect(self.hwnd, &mut r).is_err() {
                 return;
             }
-            self.minimized = IsIconic(self.hwnd).as_bool() || r.right < 1 || r.bottom < 1;
-            if !self.minimized {
+            self.minimized =
+                self.game.hidden() || IsIconic(self.hwnd).as_bool() || r.right < 1 || r.bottom < 1;
+            if r.right > 0 && r.bottom > 0 && !IsIconic(self.hwnd).as_bool() {
                 self.scale = (GetDpiForWindow(self.hwnd) as f32 / 96.).max(1.);
                 self.w = (r.right as f32 / self.scale).round() as i32;
                 self.h = (r.bottom as f32 / self.scale).round() as i32;
@@ -684,7 +704,11 @@ impl App {
                 && (!self.in_servo() || self.splitting()))
                 || (groups && !self.minimized);
             if need_edit {
-                let center = self.home() && !groups && !self.top_edit && !self.splitting();
+                let center = self.home()
+                    && !groups
+                    && !self.top_edit
+                    && !self.splitting()
+                    && !self.game.docked();
                 let size = ((if center { 17. } else { 15. }) * self.scale).round() as i32;
                 if size != self.font_size {
                     let f = paint::font(size, false);
@@ -794,6 +818,7 @@ impl App {
                     s.position(bounds, visible);
                 }
             }
+            self.place_game(split.as_ref(), show);
             self.position_popup();
             self.update_full_exit();
             if failed_pause {
@@ -965,7 +990,8 @@ impl App {
         }
     }
     fn enter_screen(&mut self, borderless: bool) {
-        if self.minimized
+        if self.game.docked()
+            || self.minimized
             || (self.resting() && !borderless)
             || !self.current().live()
             || self.fullscreen.is_some()
@@ -1039,6 +1065,23 @@ impl App {
             }
             return;
         }
+        if self.isolated && self.game.docked() {
+            match &a {
+                Action::PopOut => {
+                    self.pop_out();
+                    return;
+                }
+                Action::Full | Action::Borderless => {
+                    if !self.pop_out()
+                        || (a == Action::Borderless
+                            && self.fullscreen.as_ref().is_some_and(|s| s.borderless))
+                    {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
         if self.player.is_some() {
             match &a {
                 Action::Play if !self.isolated => {
@@ -1073,7 +1116,9 @@ impl App {
                 ) if !self.isolated => {
                     self.back_to_browser(false);
                 }
-                Action::Play | Action::Show(Panel::Profiles | Panel::Tools | Panel::Engines) => {
+                Action::Play
+                | Action::GameWindow
+                | Action::Show(Panel::Profiles | Panel::Tools | Panel::Engines) => {
                     if self.panel == Panel::Profiles {
                         self.set_panel(Panel::Page);
                     } else {
@@ -1141,6 +1186,8 @@ impl App {
                     }
                 }
             }
+            Action::GameWindow | Action::PlayLeft => self.start_game(a == Action::PlayLeft),
+            Action::PopOut => {}
             Action::Play => self.enter_play(false),
             Action::AfkKey => {
                 if self.player.is_some() {
@@ -1159,17 +1206,10 @@ impl App {
                     return;
                 }
                 if let Some(p) = self.player.as_mut() {
-                    if a == Action::GameCpu {
-                        p.options.cpu = p.options.cpu.next();
-                    } else if a == Action::AutoFull {
-                        p.options.fullscreen_on_start = !p.options.fullscreen_on_start;
-                    } else if a == Action::AfkSound {
-                        p.options.mute = !p.options.mute;
-                    } else {
-                        p.options.trigger = p.options.trigger.next();
-                    }
-                    if let Err(e) = p.save(&self.base) {
-                        self.notice(e);
+                    match a.change_play_option(p, &self.base) {
+                        Ok(()) if self.isolated => self.notify_options_changed(),
+                        Err(e) => self.notice(e),
+                        _ => {}
                     }
                     self.layout();
                 }
@@ -1612,6 +1652,7 @@ impl App {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        self.poll_game(now);
         if self.music.playing() {
             if let Err(e) = self.music.tick() {
                 self.notice(e);
@@ -1680,8 +1721,13 @@ impl App {
             .player
             .as_mut()
             .is_some_and(|p| p.update(self.active, self.minimized, now));
-        let mut retry = None;
+        let mut retry = Vec::new();
         let opener = self.current().opener;
+        let visible_split = if self.splitting() {
+            self.splits.get(&self.current().space)
+        } else {
+            None
+        };
         for (i, t) in self.tabs.iter_mut().enumerate() {
             if let Some(s) = &mut t.servo {
                 match s.poll(self.hwnd) {
@@ -1690,8 +1736,13 @@ impl App {
                         relayout = true;
                     }
                     Err(e) => {
-                        if i == self.sel && !s.attached() {
-                            retry = Some(t.url.clone());
+                        if !s.attached()
+                            && self.prefs.mode != Mode::Lite
+                            && (i == self.sel
+                                || visible_split
+                                    .is_some_and(|tree| tree.contains(split::Pane::Tab(t.id))))
+                        {
+                            retry.push((i, t.url.clone()));
                         }
                         if t.engine_choice == Some(Engine::Servo) {
                             t.servo_fallback = true;
@@ -1715,11 +1766,10 @@ impl App {
                 }
             }
         }
-        if let Some(url) = retry {
-            if self.prefs.mode != Mode::Lite {
-                self.load(url);
-                self.notice("Servo could not start. Using Chromium.");
-            }
+        for (i, url) in retry {
+            self.tabs[i].why = "Servo could not start. Using Chromium.";
+            self.start_view(i, url, Engine::Chromium);
+            self.notice("Servo could not start. Using Chromium.");
         }
         if let Some(p) = &self.pairing {
             let done = p.done.try_recv();
@@ -1746,6 +1796,9 @@ impl App {
         };
         if self.fullscreen.is_some() && self.active && !self.minimized && !self.resting() {
             want(225);
+        }
+        if let Some(ms) = self.game.poll_delay() {
+            want(ms);
         }
         if self.player.as_ref().is_some_and(|p| p.needs_clock()) {
             want(1000);
@@ -1845,6 +1898,13 @@ impl App {
                         )
                 );
         match event {
+            #[cfg(debug_assertions)]
+            Event::GameSample(phase) if self.game.test && self.isolated && self.probe.is_none() => {
+                probe::game::sample(self, phase)
+            }
+            #[cfg(debug_assertions)]
+            Event::GameSample(_) => {}
+            Event::Game(signal, other) => self.game_signal(signal, other),
             Event::SplitChanged => {}
             Event::Preference(action) => self.setting_action(action),
             Event::RailPeek(open) => {
@@ -1858,7 +1918,9 @@ impl App {
                     self.position_popup();
                 }
             }
+            Event::BrowserFocus => self.activate_game(false),
             Event::PageFocus(ticket) => {
+                self.game_focus(ticket);
                 self.focus_pane(ticket);
                 // A renderer is a separate child window. Pointer messages over
                 // its surface never reach the browser's own WM_LBUTTONDOWN.
@@ -1949,7 +2011,12 @@ impl App {
                 self.refresh();
             }
             Event::ServoLocation => self.sync_servo(),
-            Event::Restore => self.select(self.sel),
+            Event::Restore => {
+                self.select(self.sel);
+                if self.home() {
+                    self.game_loaded(true);
+                }
+            }
             Event::External(url) => {
                 if !self.private && !self.isolated && navigable(&url) {
                     if self.player.is_some() {
@@ -1964,6 +2031,7 @@ impl App {
             Event::Action(a) => self.do_action(a),
             Event::Activate(yes) => {
                 self.active = yes;
+                self.activate_game(yes);
                 if !yes && self.peek_rail {
                     self.peek_rail = false;
                     self.position_popup();
@@ -2009,6 +2077,7 @@ impl App {
                                 t.fail(format!("WebView2 unavailable. {e}"));
                             }
                         }
+                        self.game_loaded(false);
                     }
                 }
                 self.layout();
@@ -2066,6 +2135,9 @@ impl App {
                     }
                     Err(e) => t.fail(format!("Unable to open Chromium. {e}")),
                 }
+                if self.isolated && i == self.sel && self.tabs[i].error.is_some() {
+                    self.game_loaded(false);
+                }
                 self.layout();
                 if !self.isolated
                     && !self.private
@@ -2103,7 +2175,13 @@ impl App {
                         // Coalesce frequent title updates on streaming and messaging sites.
                         self.pending_save
                             .get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
-                        if self.tabs[i].group == self.current().group {
+                        if self.tabs[i].space == self.current().space
+                            && (self.tabs[i].group == self.current().group
+                                || self.splitting()
+                                    && self.split_tree().is_some_and(|tree| {
+                                        tree.contains(split::Pane::Tab(self.tabs[i].id))
+                                    }))
+                        {
                             self.refresh();
                         }
                     }
@@ -2131,6 +2209,7 @@ impl App {
                 }
             }
             Event::Loading(id, navigation) => {
+                self.game.source_navigated(id);
                 self.cancel_windows(id);
                 if let Some(i) = self.tab_index(id) {
                     self.tabs[i].begin_navigation(navigation);
@@ -2149,6 +2228,9 @@ impl App {
                             self.set_full(true);
                         }
                         self.layout();
+                    }
+                    if self.isolated && i == self.sel {
+                        self.game_loaded(ok);
                     }
                     if !ok && i == self.sel {
                         self.notice("Page could not finish loading. Check your connection.");
@@ -2186,15 +2268,23 @@ impl App {
                     if let Some(p) = &mut self.tabs[i].page {
                         p.pending = false;
                         p.suspended = ok;
-                        if !ok
-                            && i == self.sel
-                            && self
-                                .player
-                                .as_ref()
-                                .is_some_and(|v| v.mode == Profile::Pause)
-                        {
-                            self.player.as_mut().unwrap().manual(Profile::Afk);
-                            self.notice("Pause unavailable. Using AFK instead.");
+                        if !ok {
+                            // Do not immediately issue another TrySuspend if the
+                            // runtime has just declined to pause a parked page.
+                            if self.tabs[i].parked == Some(Profile::Pause) {
+                                self.tabs[i].parked = Some(Profile::Afk);
+                                self.notice(
+                                    "The original tab is hidden. Windows could not pause it.",
+                                );
+                            } else if (self.isolated || i == self.sel)
+                                && self
+                                    .player
+                                    .as_ref()
+                                    .is_some_and(|v| v.mode == Profile::Pause)
+                            {
+                                self.player.as_mut().unwrap().manual(Profile::Afk);
+                                self.notice("Pause unavailable. Using AFK instead.");
+                            }
                         }
                         self.layout();
                     }
@@ -2219,6 +2309,9 @@ impl App {
                     && !self.resting()
                 {
                     if full {
+                        if self.game.docked() && !self.pop_out() {
+                            return;
+                        }
                         if self.fullscreen.as_ref().is_some_and(|s| s.borderless) {
                             self.set_full(false);
                         }
@@ -2258,6 +2351,7 @@ impl App {
 }
 impl Drop for App {
     fn drop(&mut self) {
+        self.notify_game_close();
         self.sync_servo();
         self.store_tabs();
         self.pending_windows.clear();

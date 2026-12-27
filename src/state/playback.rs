@@ -2,6 +2,21 @@
 //! separate profile. Audio adjustments follow the requesting document.
 use super::*;
 
+impl Action {
+    pub(crate) fn change_play_option(
+        &self,
+        p: &mut Player,
+        base: &std::path::Path,
+    ) -> Result<(), String> {
+        p.change_options(base, |options| match self {
+            Action::GameCpu => options.cpu = options.cpu.next(),
+            Action::AutoFull => options.fullscreen_on_start = !options.fullscreen_on_start,
+            Action::AfkSound => options.mute = !options.mute,
+            Action::AfkTrigger => options.trigger = options.trigger.next(),
+            _ => unreachable!("unrelated Play preference"),
+        })
+    }
+}
 impl App {
     pub(super) fn apply_game_budget(&mut self) {
         let (Some(job), Some(player)) = (&mut self.game_job, &self.player) else {
@@ -112,24 +127,6 @@ impl App {
             } else {
                 self.focus_web();
             }
-        }
-    }
-    pub(super) fn open_isolated_player(&mut self) {
-        if !self.home() && (!web(&self.current().url) || sensitive(&self.current().url)) {
-            self.set_panel(Panel::Page);
-            self.notice("Open the game's regular address before moving it to Isolated Play.");
-            return;
-        }
-        match player::launch(&self.current().url) {
-            Ok(true) if !self.home() => {
-                // Keep a lazy tab in the main session. Do not run the same game twice.
-                self.tabs[self.sel].off();
-                self.new_tab();
-                self.notice("Opened in Sable Play. The original tab is unloaded.");
-            }
-            Ok(true) => self.set_panel(Panel::Page),
-            Ok(false) => self.notice("Play is already open. Your game is still running."),
-            Err(e) => self.notice(format!("Could not open Play. {e}")),
         }
     }
     pub(super) fn sound(&mut self, c: music::Control) {

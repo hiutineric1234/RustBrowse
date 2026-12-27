@@ -306,6 +306,59 @@ impl Probe {
                     self.end(a, "FAIL preview did not retain the source page");
                     return;
                 }
+                self.baseline = a.tabs[1].ticket;
+                post(
+                    a.hwnd,
+                    Event::Action(Action::Split(split::Command::Add(Some(a.tabs[1].id)))),
+                );
+                self.advance(2490, "Split the same address in Servo and Chromium");
+            }
+            2490 | 2491 if a.splitting() && a.sel == 1 && a.tabs[1].ticket == self.baseline => {
+                let plan = a.split_plan().unwrap();
+                let servo = plan.content(a.tabs[2].id).unwrap().pixels(a.scale);
+                let chromium = plan.content(a.tabs[1].id).unwrap().pixels(a.scale);
+                let hwnd = a.tabs[2].servo.as_ref().unwrap().view;
+                let mut measured = RECT::default();
+                let mut origin = POINT::default();
+                let visible = unsafe {
+                    IsWindowVisible(hwnd).as_bool()
+                        && GetWindowRect(hwnd, &mut measured).is_ok()
+                        && ClientToScreen(a.hwnd, &mut origin).as_bool()
+                };
+                if !visible
+                    || measured.left - origin.x != servo.left
+                    || measured.top - origin.y != servo.top
+                    || measured.right - origin.x != servo.right
+                    || measured.bottom - origin.y != servo.bottom
+                    || !a.tabs[1]
+                        .page
+                        .as_ref()
+                        .is_some_and(|page| page.visible && page.check_bounds(chromium))
+                {
+                    return;
+                }
+                if self.phase == 2490 {
+                    self.normal = servo;
+                    Self::drag_bar(a, 1, -64);
+                    self.advance(2491, "Resize the mixed-engine split");
+                } else if self.normal != servo {
+                    post(
+                        a.hwnd,
+                        Event::Action(Action::Split(split::Command::Focus(a.tabs[2].id))),
+                    );
+                    self.advance(2492, "Select Servo by its pane header");
+                }
+            }
+            2492 if a.in_servo()
+                && a.sel == 2
+                && a.tabs[1].ticket == self.baseline
+                && a.current().url == a.tabs[1].url
+                && edit::submitted_text(a.edit) == Some(a.current().url.clone()) =>
+            {
+                post(a.hwnd, Event::Action(Action::Split(split::Command::Exit)));
+                self.advance(2493, "Exit split with both engines still alive");
+            }
+            2493 if !a.splitting() && a.in_servo() && a.tabs[1].ticket == self.baseline => {
                 post(a.hwnd, Event::Action(Action::CloseCurrent));
                 self.advance(260, "Test compact tab hover and spaces")
             }

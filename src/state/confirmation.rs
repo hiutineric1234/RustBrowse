@@ -17,7 +17,6 @@ impl App {
                     }
                 }
             }
-            Panel::LaunchPlay => self.open_isolated_player(),
             Panel::ReloadForPlay => self.enter_play(true),
             Panel::LeavePlay if !self.isolated => {
                 self.player = None;

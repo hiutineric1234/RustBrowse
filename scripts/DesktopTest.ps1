@@ -17,6 +17,21 @@ if (Get-ChildItem -Path "test-results/profile-$incognito/incognito-*" -Directory
 & ./target/debug/sable.exe --sable-probe --windows-only | Out-Null
 if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/windows.log).LastWriteTime -lt $start -or (Get-Content test-results/windows.log -Tail 1) -notlike '* PASS'){Get-Content test-results/windows.log; throw 'Browser popup or long redirect test failed'}
 Get-Content test-results/windows.log
+& ./target/debug/sable.exe --sable-probe --panes-only --save-panes | Out-Null
+if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/panes.log).LastWriteTime -lt $start -or (Get-Content test-results/panes.log -Tail 1) -notlike '* PASS'){Get-Content test-results/panes.log; throw 'Split setup failed'}
+Get-Content test-results/panes.log
+$paneProfile=[uint64](Get-Content test-results/test-profile.txt -Raw)
+$paneReopen=[DateTime]::Now
+& ./target/debug/sable.exe "--sable-resume=$paneProfile" --panes-only | Out-Null
+if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/panes.log).LastWriteTime -lt $paneReopen -or (Get-Content test-results/panes.log -Tail 1) -notlike '* PASS'){Get-Content test-results/panes.log; throw 'Reopening four live panes failed'}
+Get-Content test-results/panes.log
+& ./target/debug/sable.exe --sable-probe --game-only | Out-Null
+if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/game.log).LastWriteTime -lt $start -or (Get-Content test-results/game.log -Tail 1) -notlike '* PASS'){Get-Content test-results/game.log; throw 'Mixed Play and browser split failed'}
+Get-Content test-results/game.log
+$gameProfile=[uint64](Get-Content test-results/test-profile.txt -Raw)
+$lastGame=(Get-Content test-results/game.log -Tail 2)[0]
+if ($lastGame -notmatch '^Closing the test browser while game (\d+) is docked$' -or
+    (Get-Content "test-results/profile-$gameProfile/Play/detached.txt" -Raw) -ne $Matches[1]){throw 'Play did not pop out on browser exit'}
 & ./target/debug/sable.exe --sable-probe --features-only | Out-Null
 if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/features.log).LastWriteTime -lt $start -or (Get-Content test-results/features.log -Tail 1) -notlike '* PASS'){Get-Content test-results/features.log; throw 'Local transfer, inline Play or audio test failed'}
 Get-Content test-results/features.log

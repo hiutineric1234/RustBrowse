@@ -1,6 +1,6 @@
 //! Engine choice happens at the start of a navigation. A live page is never
-//! swapped out in response to memory pressure. Only explicit per-host rules
-//! can send an Auto navigation to the experimental renderer.
+//! swapped out in response to memory pressure. Auto honors explicit tab
+//! choices first, then exact host rules, with Chromium as the default.
 use crate::model::{host, Engine, Mode, Prefs};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -23,7 +23,7 @@ fn servo(reason: &'static str) -> Decision {
 
 pub fn decide(p: &Prefs, mode: Mode, site: &str, servo_failed: bool) -> Decision {
     match mode {
-        Mode::Chromium => return chromium("Chromium is on for every page."),
+        Mode::Chromium => return chromium("Chromium is the browser default."),
         Mode::Lite => return servo("Chromium is off for every page."),
         Mode::Auto => {}
     }

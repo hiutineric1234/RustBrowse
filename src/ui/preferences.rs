@@ -93,7 +93,7 @@ impl App {
                     3,
                 );
             }
-            _ => self.preferences_rows(&mut p, win.section, r),
+            _ => self.preferences_rows(&mut p, win, r),
         }
         if let Some(message) = win.message.as_deref() {
             let note = bx(r.x, h - 50, r.w, 39);
@@ -103,13 +103,13 @@ impl App {
         std::mem::swap(&mut self.hover, &mut win.hover);
         std::mem::swap(&mut self.hits, &mut win.hits);
     }
-    fn preferences_rows(&mut self, p: &mut Canvas, section: Section, r: Area) {
+    fn preferences_rows(&mut self, p: &mut Canvas, win: &Window, r: Area) {
         use Action as A;
         use Panel as P;
         let (x, w) = (r.x, r.w);
         let mut y = 81;
         let on = |v| if v { "On" } else { "Off" };
-        let rows = match section {
+        let rows = match win.section {
             Section::General => {
                 p.text(bx(x, 61, w, 25), "Search engine", 14, true, SOFT, false);
                 let size = (w - 18) / 4;
@@ -189,7 +189,33 @@ impl App {
                     "Play window",
                     "Set the CPU limit and AFK behavior inside Play.",
                     "Play options",
-                    A::Show(P::Category(crate::commands::Menu::Playback)),
+                    A::Configure(Section::Play),
+                ),
+            ],
+            Section::Play => vec![
+                (
+                    "CPU limit",
+                    "Auto uses 75% active, 25% away and 10% in AFK or Pause.",
+                    win.play.cpu.label(),
+                    A::GameCpu,
+                ),
+                (
+                    "Auto AFK",
+                    "Reduce activity when you leave the game.",
+                    win.play.trigger.name(),
+                    A::AfkTrigger,
+                ),
+                (
+                    "Mute in AFK",
+                    "Keep the game silent while away.",
+                    on(win.play.mute),
+                    A::AfkSound,
+                ),
+                (
+                    "Start full screen",
+                    "Open standalone games full screen. Splits stay docked.",
+                    on(win.play.fullscreen_on_start),
+                    A::AutoFull,
                 ),
             ],
             Section::Data => vec![
@@ -220,6 +246,16 @@ impl App {
             ],
             _ => vec![],
         };
+        if win.section == Section::Play && r.h >= 475 {
+            p.text(
+                bx(x, 419, w, 35),
+                "Applies to the separate Play window, including Play in a split.",
+                13,
+                false,
+                SOFT,
+                false,
+            );
+        }
         for (title, desc, label, a) in rows {
             let rect = bx(x, y, w, 72);
             p.glass(rect, 12, CARD);
@@ -240,7 +276,14 @@ impl App {
                 false,
             );
             let kind = if label == "On" { 2 } else { 0 };
-            self.btn(p, bx(x + w - 126, y + 17, 111, 38), label, a, kind);
+            let button = if a == A::AfkTrigger { 134 } else { 111 };
+            self.btn(
+                p,
+                bx(x + w - button - 15, y + 17, button, 38),
+                label,
+                a,
+                kind,
+            );
             y += 84;
         }
     }

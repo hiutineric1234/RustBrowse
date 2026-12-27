@@ -38,6 +38,36 @@ impl Probe {
         let cmd = Action::Split;
         let tile = |i: usize| a.split_plan().unwrap().content(a.tabs[i].id).unwrap();
         match self.phase {
+            325 if Self::visible_panes(a, 4) => {
+                let snapshot = fs::read(a.base.join("pane-layout.json")).unwrap();
+                let expected: split::Layouts = serde_json::from_slice(&snapshot).unwrap();
+                let view = expected.get(&0).unwrap().plan(paint::bx(
+                    a.rail_width(),
+                    a.header(),
+                    a.w - a.rail_width(),
+                    a.h - a.header(),
+                ));
+                let mut tickets = std::collections::HashSet::new();
+                if a.sel != 3
+                    || a.tabs.len() != 4
+                    || a.tabs.iter().enumerate().any(|(i, t)| {
+                        t.error.is_some()
+                            || t.ticket == 0
+                            || !tickets.insert(t.ticket)
+                            || t.url != format!("{}pane-{}", self.server, i + 1)
+                            || view.content(i as u64) != Some(tile(i))
+                    })
+                {
+                    self.end(a, "FAIL restored split geometry, active tab or addresses");
+                    return;
+                }
+                self.advance(326,"Four live controllers, last selected address and exact split dimensions restored");
+            }
+            326 if Self::visible_panes(a, 4)
+                && edit::submitted_text(a.edit) == Some(a.current().url.clone()) =>
+            {
+                self.end(a, "PASS");
+            }
             320 => {
                 event(Action::Go(format!("{}pane-1", self.server)));
                 self.advance(321, "Open first fixture");
@@ -211,6 +241,15 @@ impl Probe {
                 ));
                 if view.content(1) != Some(tile(1)) || view.content(0) != Some(tile(0)) {
                     self.end(a, "FAIL split layout round trip");
+                    return;
+                }
+                if std::env::args().any(|arg| arg == "--save-panes") {
+                    fs::write(
+                        a.base.join("pane-layout.json"),
+                        serde_json::to_vec(&saved.layouts).unwrap(),
+                    )
+                    .unwrap();
+                    self.end(a, "PASS");
                     return;
                 }
                 event(cmd(C::Add(None)));

@@ -6,12 +6,7 @@ pub use budget::{Budget, GameJob};
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
-    process::Command,
     time::{Duration, Instant},
-};
-use windows::{
-    core::{w, PCWSTR},
-    Win32::UI::WindowsAndMessaging::*,
 };
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
@@ -63,7 +58,7 @@ impl Trigger {
         }
     }
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(default)]
 pub struct Options {
     pub fullscreen_on_start: bool,
@@ -100,6 +95,37 @@ impl Player {
             pending_full: false,
             away: None,
         }
+    }
+    pub fn reload_options(&mut self, base: &Path) -> Result<(), String> {
+        self.options = model::read_options(&base.join("Play.json"))
+            .map_err(|_| "Play settings could not be read. Original preserved.".to_string())?;
+        self.settings_readable = true;
+        Ok(())
+    }
+    // Both the browser's Settings window and the separate Play process can
+    // edit this profile. Merge the selected field into the latest revision.
+    pub fn change_options(
+        &mut self,
+        base: &Path,
+        change: impl FnOnce(&mut Options),
+    ) -> Result<(), String> {
+        let update = || -> Result<std::fs::File, String> {
+            std::fs::create_dir_all(base).map_err(|e| e.to_string())?;
+            let lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(base.join("Play.lock"))
+                .map_err(|e| e.to_string())?;
+            lock.try_lock()
+                .map_err(|_| "Play settings are busy. Please try again.".to_string())?;
+            Ok(lock)
+        };
+        let _lock = update()?;
+        self.reload_options(base)?;
+        change(&mut self.options);
+        self.save(base)
     }
     pub fn save(&self, base: &Path) -> Result<(), String> {
         if !self.settings_readable {
@@ -149,25 +175,6 @@ impl Player {
         self.mode == Profile::Pause || self.mode == Profile::Afk && self.options.mute
     }
 }
-pub fn launch(url: &str) -> Result<bool, String> {
-    unsafe {
-        if let Ok(w) = FindWindowW(w!("Sable.Play"), PCWSTR::null()) {
-            if IsIconic(w).as_bool() {
-                let _ = ShowWindow(w, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(w);
-            return Ok(false);
-        }
-    }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(&exe);
-    cmd.arg("--play");
-    if model::web(url) {
-        cmd.arg(url);
-    }
-    cmd.spawn().map_err(|e| e.to_string())?;
-    Ok(true)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +189,28 @@ mod tests {
         p.options.fullscreen_on_start = true;
         assert!(p.save(dir.path()).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"{unfinished");
+    }
+    #[test]
+    fn two_windows_merge_play_settings_without_changing_the_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("Play");
+        let mut settings = Player::new(&base);
+        let mut game = Player::new(&base);
+        game.manual(Profile::Afk);
+        game.change_options(&base, |o| o.cpu = Budget::Half)
+            .unwrap();
+        settings.change_options(&base, |o| o.mute = false).unwrap();
+        game.reload_options(&base).unwrap();
+        assert!(!game.muted());
+        assert_eq!(game.mode, Profile::Afk);
+        assert_eq!(game.options.cpu, Budget::Half);
+        assert!(!dir.path().join("Play.json").exists());
+        let path = base.join("Play.json");
+        std::fs::write(&path, b"{invalid").unwrap();
+        assert!(settings
+            .change_options(&base, |o| o.trigger = Trigger::Minimize)
+            .is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{invalid");
     }
     #[test]
     fn fullscreen_preference_is_opt_in_and_remembers_other_options() {

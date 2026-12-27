@@ -69,7 +69,7 @@ commands! {
     Full, View, "full", "Full screen", "full", A::Full, Some(key(0x7a));
     Borderless, View, "window", "Borderless window", "window", A::Borderless, Some(key(0x79));
     Compact, Tabs, "tabs", "Vertical tabs", "rail", A::ToggleRail, Some(with_shift(0x45));
-    Play, Playback, "play", "Play in this tab", "game", A::Play, Some(with_shift(0x50));
+    Play, Playback, "play", "Open Play window", "game", A::GameWindow, Some(with_shift(0x50));
     Engines, View, "engine", "Browser engine", "globe", A::Show(P::Engines), Some(with_shift(0x4d));
     Sync, Library, "sync", "Sync phone", "sync", A::Sync, Some(with_shift(0x53));
     Oled, View, "oled", "OLED mode", "moon", A::ToggleOled, Some(with_shift(0x4f));
@@ -77,7 +77,8 @@ commands! {
     Unload, Settings, "unload", "Unload other tabs", "pause", A::Unload, None;
     Import, Library, "import", "Import browser data", "import", A::Import, Some(with_shift(0x42));
     History, Library, "history", "Imported history", "history", A::Archive(4), Some(ctrl(0x48));
-    Isolated, Playback, "isolated", "Isolated Play", "game", A::Show(P::LaunchPlay), None;
+    Isolated, Playback, "isolated", "Play on the left", "split", A::PlayLeft, None;
+    TabPlay, Playback, "tab-play", "In-tab profiles", "game", A::Play, None;
     Unpacked, Extensions, "unpacked", "Load unpacked…", "new", A::ChooseExtension, None;
     Manage, Extensions, "manage", "Manage extensions", "puzzle", A::Show(P::Extensions), None;
     Toolbar, Shortcut, "toolbar", "Tools menu", "", A::Show(P::Tools), None;

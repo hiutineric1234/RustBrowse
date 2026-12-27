@@ -40,6 +40,7 @@ impl Tab {
             error: None,
             hidden: None,
             parked: None,
+            held_for_game: false,
             volume: Default::default(),
             boost_id: 0,
             applied: 100,
@@ -80,6 +81,7 @@ impl Tab {
         self.loading = false;
         self.hidden = None;
         self.parked = None;
+        self.held_for_game = false;
         self.error = None;
     }
     pub(super) fn fail(&mut self, msg: String) {
@@ -130,6 +132,19 @@ impl App {
             tab.servo_fallback,
         )
     }
+    /// A fresh manual selection retries a failed per-tab launch. Resetting
+    /// to the default still honors a previous failure on this host.
+    pub(crate) fn requested_engine(&self, url: &str, choice: Option<Engine>) -> router::Decision {
+        let site = host(url);
+        router::for_tab(
+            &self.prefs,
+            self.prefs.mode,
+            &site,
+            choice,
+            self.servo_failed.contains(&site),
+            false,
+        )
+    }
     pub(super) fn choose_tab_engine(&mut self, choice: Option<Engine>, confirmed: bool) {
         if self.private || self.isolated {
             return;
@@ -140,15 +155,7 @@ impl App {
             return;
         }
         let t = self.current();
-        let site = host(&t.url);
-        let next = router::for_tab(
-            &self.prefs,
-            self.prefs.mode,
-            &site,
-            choice,
-            self.servo_failed.contains(&site),
-            false,
-        );
+        let next = self.requested_engine(&t.url, choice);
         let reload = !t.url.is_empty() && t.engine != Some(next.engine);
         if reload && (!navigable(&t.url) || sensitive(&t.url)) {
             self.notice("Finish signing in or open a regular page before changing engines.");
@@ -186,7 +193,10 @@ impl App {
         self.cancel_windows(self.current().ticket);
         self.tabs[self.sel].opener = None;
         if let Some(player) = self.player.as_mut() {
-            player.pending_full = opening && player.options.fullscreen_on_start;
+            player.pending_full = opening
+                && player.options.fullscreen_on_start
+                && !self.game.docked()
+                && !self.game.wants_dock();
         }
         let choice = if self.player.is_some() {
             router::Decision {
@@ -265,7 +275,13 @@ impl App {
         self.remember_tab();
         self.manual_scroll = false;
         self.top_edit = false;
-        if let Some(mode) = self.tabs[i].parked.take() {
+        if std::mem::take(&mut self.tabs[i].held_for_game) {
+            self.tabs[i].parked = None;
+            if let Some(page) = self.tabs[i].page.as_mut() {
+                page.resume();
+                let _ = page.mute(false);
+            }
+        } else if let Some(mode) = self.tabs[i].parked.take() {
             let mut player = Player::new(&self.base);
             player.manual(mode);
             self.player = Some(player);
@@ -388,7 +404,8 @@ impl App {
 
     pub(super) fn sync_servo(&mut self) {
         let mut changed = false;
-        for t in &mut self.tabs {
+        let mut selected_address = false;
+        for (i, t) in self.tabs.iter_mut().enumerate() {
             if let Some((url, title)) = t
                 .servo
                 .as_ref()
@@ -399,11 +416,19 @@ impl App {
                     if host(&t.url) != host(&url) {
                         t.why = "The existing tab kept its engine during navigation.";
                     }
+                    selected_address |= i == self.sel && t.url != url;
                     t.url = url;
                     t.title = title;
                     changed = true;
                 }
             }
+        }
+        if selected_address
+            && self.splitting()
+            && !edit::modified(self.edit)
+            && unsafe { GetFocus() } != self.edit
+        {
+            self.update_address();
         }
         if changed {
             self.pending_save

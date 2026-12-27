@@ -1,3 +1,4 @@
+mod dock;
 mod engines;
 mod floating;
 mod home;
@@ -139,7 +140,9 @@ impl App {
             }
         }
         if self.fullscreen.is_none() {
-            if self.player.is_some() {
+            if self.game.docked() {
+                self.dock_header(&mut p);
+            } else if self.player.is_some() {
                 self.play_header(&mut p);
             } else {
                 self.header_ui(&mut p);
@@ -152,6 +155,7 @@ impl App {
                 self.panel.clone()
             };
             match shown {
+                _ if self.game.docked() => self.dock_body(&mut p),
                 Panel::Page if self.resting() => self.rest_ui(&mut p),
                 Panel::Page if self.home() => self.home_ui(&mut p),
                 Panel::Profiles => self.profile_ui(&mut p),
@@ -1278,8 +1282,6 @@ impl App {
     }
     fn confirm_ui(&mut self, p: &mut Canvas, panel: Panel) {
         let (title,desc,detail,button): (String,&str,String,&str)=match panel{
-            Panel::LaunchPlay if self.home()=>("Open Isolated Play?".into(),"This opens a separate window with its own login and no extensions.","It can reopen your last isolated game.".into(),"Open"),
-            Panel::LaunchPlay=>("Move to Isolated Play?".into(),"A separate login is used. Unloading this tab may lose unsaved progress.",format!("Only the URL is transferred   ·   {}",host(&self.current().url)),"Open"),
             Panel::ReloadForPlay=>("Reload in Chromium?".into(),"This tab uses Servo. Reloading may lose unsaved progress or form data.","Other tabs and your engine preference stay the same.".into(),"Reload"),
             Panel::LeavePlay=>("Leave this game?".into(),"This closes the current page. Your game may lose unsaved progress.","Choose AFK in Profiles to keep the page loaded.".into(),"Close game"),
             Panel::ClearArchive=>("Clear imported data?".into(),"This clears imported links and history from the local archive.","Bookmarks in Library and saved tab groups will remain.".into(),"Clear"),

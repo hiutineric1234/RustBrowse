@@ -102,8 +102,8 @@ fn init() -> Result<(), String> {
     let play = !private && argv.iter().any(|a| a == "--play");
     #[cfg(debug_assertions)]
     let resume = argv
-        .first()
-        .and_then(|v| v.strip_prefix("--sable-resume="))
+        .iter()
+        .find_map(|v| v.strip_prefix("--sable-resume="))
         .and_then(|s| s.parse::<u64>().ok());
     #[cfg(debug_assertions)]
     let test = resume.is_some() || argv.iter().any(|v| v == "--sable-probe");
@@ -125,7 +125,9 @@ fn init() -> Result<(), String> {
     let base = user_folder()?;
     unsafe {
         let base = if play { base.join("Play") } else { base };
-        let class = if test {
+        let class = if test && play {
+            w!("Sable.ProbePlay")
+        } else if test {
             w!("Sable.Probe")
         } else if private {
             w!("Sable.Incognito")
@@ -173,7 +175,12 @@ fn init() -> Result<(), String> {
                 &base
             };
             let prefs = model::Prefs::load(&regular.join("Preferences.json"));
-            (prefs.search, prefs.compact_tabs, prefs.keys)
+            (
+                prefs.search,
+                prefs.compact_tabs,
+                prefs.hover_tabs,
+                prefs.keys,
+            )
         });
         let scratch = if private {
             Some(private::Scratch::new(&base)?)
@@ -241,13 +248,15 @@ fn init() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         edit::install(edit)?;
         let mut app = App::new(hwnd, edit, base, play, private)?;
-        if let Some((search, compact, keys)) = choices {
+        app.game.init(test, play, &argv);
+        if let Some((search, compact, hover, keys)) = choices {
             app.prefs.keys = keys;
             app.prefs.search = search;
             app.prefs.compact_tabs = compact;
+            app.prefs.hover_tabs = hover;
         }
         #[cfg(debug_assertions)]
-        if test {
+        if test && !argv.iter().any(|a| a == "--game-child") {
             app.source_root = app.base.join("SourceFixtures");
             app.probe = Some(probe::Probe::new(&app, resume.is_some()));
         }
@@ -255,8 +264,11 @@ fn init() -> Result<(), String> {
         app.layout();
         app.update_address();
         app.schedule();
+        let dock_on_open = app.game.wants_dock();
         DATA.with(|d| *d.borrow_mut() = Some(app));
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        if !dock_on_open {
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        }
         if let Some(url) = address.filter(|_| !private) {
             if !play && DATA.with(|d| d.borrow().as_ref().is_some_and(|a| !a.home())) {
                 post(hwnd, Event::Action(Action::New));
@@ -346,8 +358,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             edit::rich_notify(lp);
         }
         WM_COMMAND if wp.0 & 0xffff == 301 => {
-            edit::notification((wp.0 >> 16) as u32);
+            let code = (wp.0 >> 16) as u32;
+            edit::notification(code);
+            if code == EN_SETFOCUS {
+                post(hwnd, Event::BrowserFocus);
+            }
         }
+        WM_SETFOCUS => post(hwnd, Event::BrowserFocus),
         WM_SIZE => {
             post(hwnd, Event::Layout);
             return LRESULT(0);
@@ -355,7 +372,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_ACTIVATE => {
             post(hwnd, Event::Activate(wp.0 & 0xffff != 0));
         }
-        WM_GETMINMAXINFO => {
+        #[cfg(debug_assertions)]
+        probe::game::SAMPLE => {
+            post(hwnd, Event::GameSample(wp.0 as u32));
+            return LRESULT(0);
+        }
+        state::game::MESSAGE => {
+            if let Some(signal) = state::game::Signal::from_word(wp.0) {
+                post(hwnd, Event::Game(signal, HWND(lp.0 as _)));
+            }
+            return LRESULT(0);
+        }
+        WM_GETMINMAXINFO if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_CHILD.0 == 0 => {
             let d = GetDpiForWindow(hwnd) as f32 / 96.;
             let info = &mut *(lp.0 as *mut MINMAXINFO);
             info.ptMinTrackSize = POINT {
@@ -379,6 +407,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return LRESULT(0);
         }
         WM_CLOSE => {
+            if DATA.with(|d| {
+                d.try_borrow_mut()
+                    .is_ok_and(|mut s| s.as_mut().is_some_and(App::wait_for_game))
+            }) {
+                return LRESULT(0);
+            }
             DATA.with(|d| {
                 if let Ok(mut v) = d.try_borrow_mut() {
                     v.take();

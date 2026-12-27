@@ -82,8 +82,26 @@ impl App {
                 p.icon(icon, r.x + 24, r.cy(), ink);
                 p.text(bx(r.x + 32, r.y, r.w - 46, r.h), label, 14, true, ink, true);
             }
-            let new = bx(14, y + 46, w - 28, 38);
+            let new = bx(14, y + 46, (w - 36) / 2, 38);
             self.btn(p, new, "+   New pane", Action::Split(C::Add(None)), 1);
+            let label = if self.game.paired {
+                "Pop out Play"
+            } else if self.game.opening() {
+                "Opening Play…"
+            } else {
+                "Play on the left"
+            };
+            self.btn(
+                p,
+                bx(new.x + new.w + 8, new.y, new.w, new.h),
+                label,
+                if self.game.paired {
+                    Action::GameWindow
+                } else {
+                    Action::PlayLeft
+                },
+                2,
+            );
             let top = self.split_list_top();
             p.fill(bx(14, top - 9, w - 28, 1), STROKE);
             let items = self.split_candidates();
