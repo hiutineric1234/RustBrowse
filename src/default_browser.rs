@@ -72,14 +72,14 @@ fn entries(exe: &str) -> Vec<(String, &'static str, String)> {
     ]
 }
 
-fn read(key: &str, name: &str) -> windows::core::Result<Option<String>> {
+fn read(root: HKEY, key: &str, name: &str) -> windows::core::Result<Option<String>> {
     let key = HSTRING::from(key);
     let name = HSTRING::from(name);
     let mut buf = vec![0u16; 32768];
     let mut bytes = (buf.len() * 2) as u32;
     let status = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             &key,
             &name,
             RRF_RT_REG_SZ,
@@ -104,11 +104,19 @@ pub fn register(enable: bool) -> Result<(), String> {
     let exe = exe
         .to_str()
         .ok_or("This Windows path cannot be registered.")?;
+    write_registration(HKEY_CURRENT_USER, exe, enable)?;
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+    Ok(())
+}
+
+fn write_registration(root: HKEY, exe: &str, enable: bool) -> Result<(), String> {
     let values = entries(exe);
     if !enable {
         // Refuse to remove a registration owned by a different portable copy.
         for (key, name, expected) in &values {
-            if read(key, name)
+            if read(root, key, name)
                 .map_err(|e| e.to_string())?
                 .is_some_and(|v| v != *expected)
             {
@@ -126,7 +134,7 @@ pub fn register(enable: bool) -> Result<(), String> {
         let status = unsafe {
             if enable {
                 RegSetKeyValueW(
-                    HKEY_CURRENT_USER,
+                    root,
                     &path,
                     &name,
                     REG_SZ.0,
@@ -134,16 +142,13 @@ pub fn register(enable: bool) -> Result<(), String> {
                     ((value.len() + 1) * 2) as u32,
                 )
             } else {
-                RegDeleteKeyValueW(HKEY_CURRENT_USER, &path, &name)
+                RegDeleteKeyValueW(root, &path, &name)
             }
         };
         if !enable && matches!(status, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) {
             continue;
         }
         status.ok().map_err(|e| e.to_string())?;
-    }
-    unsafe {
-        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
     }
     Ok(())
 }
@@ -246,6 +251,41 @@ mod tests {
         );
         assert_eq!(entries.last().unwrap().0, REGISTERED);
     }
+    #[test]
+    fn registration_round_trip_in_a_disposable_application_hive() {
+        // Pass an application hive explicitly. No HKCU remapping, shell
+        // notification, changes to user associations or elevated access.
+        let dir = tempfile::tempdir().unwrap();
+        let file = HSTRING::from(dir.path().join("registration.dat").as_os_str());
+        let mut root = HKEY::default();
+        unsafe {
+            RegLoadAppKeyW(&file, &mut root, KEY_ALL_ACCESS.0, REG_PROCESS_APPKEY, None)
+                .ok()
+                .unwrap()
+        };
+        struct Hive(HKEY);
+        impl Drop for Hive {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = RegCloseKey(self.0);
+                }
+            }
+        }
+        let _owned = Hive(root);
+        let exe = r"C:\測試 Portable\Sable.exe";
+        write_registration(root, exe, true).unwrap();
+        write_registration(root, exe, true).unwrap();
+        assert!(write_registration(root, r"D:\Other\Sable.exe", false).is_err());
+        for (key, name, value) in entries(exe) {
+            assert_eq!(read(root, &key, name).unwrap(), Some(value));
+        }
+        write_registration(root, exe, false).unwrap();
+        write_registration(root, exe, false).unwrap();
+        for (key, name, _) in entries(exe) {
+            assert_eq!(read(root, &key, name).unwrap(), None);
+        }
+    }
+
     #[test]
     fn shell_link_is_a_single_web_address() {
         let url = "https://測試.example/path?x=1&y=%20#話題";
