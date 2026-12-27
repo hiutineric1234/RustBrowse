@@ -1,10 +1,11 @@
-# Measure a foreground release build on identical static pages. No user profiles,
+# Measure a release build on identical static pages. No user profiles,
 # global memory counters, browser flags, registry changes or external network.
+param([switch]$ShowWindow)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $base="$PWD/test-results"
 if(Get-Process -Name 'Sable','Sable Play' -ErrorAction SilentlyContinue){throw 'Close other Sable windows before measuring.'}
-$previous=$env:LOCALAPPDATA
+. "$PSScriptRoot/MeasureHost.ps1"
 $results=@()
 foreach($mode in 'Empty','Chromium','Lite','Play'){
     $exe=(Resolve-Path -LiteralPath "dist/Sable-Windows/Sable.exe").Path
@@ -43,21 +44,12 @@ foreach($mode in 'Empty','Chromium','Lite','Play'){
             } catch [InvalidOperationException] { break }
         }
     }
-    $check=Start-ThreadJob -ArgumentList $PID,$exe,$mode -ScriptBlock {
-        param($launcher,$path,$name)
-        $ErrorActionPreference='Stop'
-        $browser=$null
-        $filename=[IO.Path]::GetFileName($path)
-        try {
-            for($i=0;$i -lt 70;$i++) {
-                $info=Get-CimInstance Win32_Process -Filter "Name='$filename' AND ParentProcessId=$launcher" | Where-Object ExecutablePath -EQ $path | Select-Object -First 1
-                if($info){$browser=Get-Process -Id $info.ProcessId;break}
-                Start-Sleep -Milliseconds 100
-            }
-            if(!$browser){throw 'The package did not launch.'}
+    try {
+        $sample = Invoke-SableMeasurement -Binary $exe -TemporaryRoot $instance -Play:($mode -eq 'Play') -ShowWindow:$ShowWindow -Sample {
+            param($browser, $window)
             Start-Sleep -Seconds 5
             $browser.Refresh()
-            if($browser.HasExited -or !$browser.MainWindowHandle){throw 'Missing foreground window.'}
+            if($browser.HasExited){throw 'Test instance disappeared.'}
             $all=Get-CimInstance Win32_Process -Property Name,ProcessId,ParentProcessId
             $ids=@($browser.Id)
             do{
@@ -70,7 +62,7 @@ foreach($mode in 'Empty','Chromium','Lite','Play'){
             if (!$bytes){throw 'Private working set counters unavailable.'}
             $names=@($all | Where-Object {$ids -contains $_.ProcessId} | ForEach-Object Name)
             $sample=[pscustomobject]@{
-                Mode=$name;SableProcesses=$ids.Count;WebView2=@($names -eq 'msedgewebview2.exe').Count
+                Mode=$mode;Visible=[SableMeasureWindow]::IsWindowVisible($window);SableProcesses=$ids.Count;WebView2=@($names -eq 'msedgewebview2.exe').Count
                 Servo=@($names -eq 'servoshell.exe').Count;PrivateWorkingSetMiB=[Math]::Round($bytes/1MB,1)
                 IdleCPUms=0;SampleSeconds=0
             }
@@ -83,16 +75,7 @@ foreach($mode in 'Empty','Chromium','Lite','Play'){
             $sample.SampleSeconds=[Math]::Round($clock.Elapsed.TotalSeconds,2)
             $sample.IdleCPUms=[Math]::Round(($after-$before)*1000,1)
             $sample
-        } finally {
-            # Only close this specific release process launched by this PowerShell.
-            if($browser -and !$browser.HasExited){$null=$browser.CloseMainWindow()}
         }
-    }
-    try{
-        $env:LOCALAPPDATA=$instance
-        if ($mode -eq 'Play') { & $exe --play | Out-Null } else { & $exe | Out-Null }
-        if($LASTEXITCODE){throw 'Package exited unexpectedly.'}
-        $sample=Receive-Job $check -Wait
         $requested=@(Receive-Job $web | Sort-Object -Unique)
         if ($mode -eq 'Empty'){
             if($requested.Count -ne 0 -or $sample.WebView2 -or $sample.Servo){throw 'A renderer started on the blank tab.'}
@@ -106,10 +89,9 @@ foreach($mode in 'Empty','Chromium','Lite','Play'){
         $results+=$sample
         $sample | Format-List
     } finally {
-        $env:LOCALAPPDATA=$previous
         $listener.Stop()
-        Stop-Job -Job $web,$check
-        Remove-Job -Job $web,$check
+        Stop-Job -Job $web
+        Remove-Job -Job $web
     }
 }
 $results | ConvertTo-Json | Set-Content -LiteralPath "$base/measurements.json" -Encoding utf8NoBOM

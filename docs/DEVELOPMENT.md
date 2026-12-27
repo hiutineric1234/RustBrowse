@@ -26,7 +26,9 @@ Volume, Playback, "volume", "Video volume", "sound", A::Show(P::Volume), Some(wi
 | Handle WebView2 events | [chromium.rs](../src/chromium.rs) and `App::event` |
 | Open a website-requested child tab | [state/child.rs](../src/state/child.rs) |
 | Install and display extension actions | [state/extensions.rs](../src/state/extensions.rs) |
-| Organize tabs and Spaces in an anchored popup | [state/organize.rs](../src/state/organize.rs) and [popup.rs](../src/popup.rs) |
+| Edit groups and Spaces | [state/groups.rs](../src/state/groups.rs), [state/organize.rs](../src/state/organize.rs) and [ui/organizer.rs](../src/ui/organizer.rs) |
+| Order tabs, recognize a drag and paint its destination | [state/rail.rs](../src/state/rail.rs), [state/drag.rs](../src/state/drag.rs) and [ui/rail.rs](../src/ui/rail.rs) |
+| Request the display during a visible Focus session | [player/display.rs](../src/player/display.rs) and [state/playback.rs](../src/state/playback.rs) |
 | Lay out and resize live panes | [split.rs](../src/split.rs) and [state/panes.rs](../src/state/panes.rs) |
 | Transition between Play, AFK and browsing | [state/playback.rs](../src/state/playback.rs) |
 | Start and dock a separate Play process | [state/game.rs](../src/state/game.rs) and [ui/dock.rs](../src/ui/dock.rs) |
@@ -34,7 +36,7 @@ Volume, Playback, "volume", "Video volume", "sound", A::Show(P::Volume), Some(wi
 | Handle default browser registration and web links | [default_browser.rs](../src/default_browser.rs) |
 | Apply user-confirmed changes | [state/confirmation.rs](../src/state/confirmation.rs) |
 | Submit the shared address and search field | [edit.rs](../src/edit.rs) |
-| Store or recover open tabs and snapshots | [session.rs](../src/session.rs) |
+| Store or recover open tabs and snapshots | [state/persistence.rs](../src/state/persistence.rs) and [session.rs](../src/session.rs) |
 
 The global Chromium Off switch overrides all ordinary tab choices. Otherwise, a tab override takes priority over a website rule. Auto applies exact host rules and starts Chromium for an unconfigured site. A failed Servo startup in Auto may fall back before the new page is attached. A live navigation stays in its current renderer. Avoid replaying requests across renderers. A URL alone cannot reproduce a form submission or the JavaScript context.
 
@@ -49,10 +51,15 @@ WebView2 callbacks enqueue events on the UI thread. The window dispatcher handle
 
 ## Keep visible pages independent
 
+- Share the visual order between painting, Ctrl+Tab and drop resolution. Use tab IDs for queued user actions, view tickets for renderer callbacks and ordinals only in the persisted layout. Captured pointer motion updates a preview. A drop resolves both endpoints against the current Space before moving any controller.
+- A new tab may belong to a different group than the page that opened it. Retain the source tab ID in memory across engine changes. Closing the active tab prefers a visible split sibling, then a live opener or its source tab within the same Space. Background closes preserve the address edit and selected controller.
+- The legacy group name `Main` represents loose tabs. A named group has one header per Space. Keep style metadata optional for older profiles. Opening a saved copy resolves naming collisions and starts expanded.
+- The session store owns one saved library. Pass live tabs and layout separately to `Store::flush`. Return the saved vector to the store before propagating any I/O error. Complete pending imports only after an atomic session write succeeds.
 - A Space owns a layout tree with up to four leaves. Use stable tab IDs while the window is open. Convert them to session indices only when saving. Prune Play leaves and collapse empty branches. Loading a session must never launch another process for Play.
 - Divide one logical rectangle for layout, painting and hit testing. Convert shared edges into physical pixels at the window DPI. Dragging changes one branch. A visible sibling stays eligible for input and is excluded from unloading. Test a tall window, a compact sidebar, mixed engines and repeated F10 transitions.
 - Launch Play with its own profile and attempt to create its Windows Job Object before initializing WebView2. The ordinary browser stays outside the job. Verify the runtime process belongs to the job before reporting support. A failed limit must never apply to a regular browser process.
 - The Play process changes its own parent. Check the other window, executable, process, DPI context and final parent. Post asynchronous notifications. Revalidate the source when a launch succeeds. Reject a stale acknowledgement after a navigation. Detach before the browser closes. If a game is busy, keep the browser open and report why.
+- A visible Focus game owns a single pair of [Windows power requests](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest). The owner releases both when the page hides or the option is disabled. Wait for interactive resume after manual sleep.
 - The Play settings in the browser edit the same file as the separate game. Hold the per-profile lock, reread the latest values, update the requested field, then atomically replace the file. Notify the other window to reload from disk. The inline player keeps its own preferences.
 
 ## Respect the data boundary

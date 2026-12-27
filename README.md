@@ -24,10 +24,28 @@ Extract the complete Windows ZIP and run `Sable.exe`. Keep the DLL, the `servo` 
 
 ## Tabs, groups and Spaces
 
-- The sidebar lists tabs in the selected group. Use the sidebar icon or **Ctrl+Shift+E** to collapse it. Move over the compact rail to read titles, then move away to hide them. The website keeps its width. **Settings → Appearance → Expand on hover** controls this behavior.
-- Right-click a tab or choose the group name at the top left (**Ctrl+G**). Pin, move or group an existing tab from the popup. **Ctrl+S** saves the group's links. Opening a saved group creates a copy.
-- Choose **Personal** at the bottom of the rail or press **Ctrl+Shift+J** to create, name and color a Space. Each Space remembers its own tabs, active selection and split. Spaces share the regular profile, including cookies and extensions.
-- **Ctrl+T**, **Ctrl+W** and **Ctrl+Tab** operate on the current group. Middle-click closes a tab. Sable reopens saved addresses and loads visible panes first. Forms, navigation history and playback positions may be lost.
+The sidebar shows loose tabs and every group in the current Space. Dragging a tab keeps the same page, sign-in and engine.
+
+![Grouped tabs alongside two live pages in a split](docs/tab-groups.png)
+
+想將分頁搬入「影片」？捉住左邊嘅分頁標題，拖到紫色組名，見到 **Add to 影片** 就放手。亦可以右擊分頁，喺 **Move tab** 直接揀「影片」。要移出就右擊揀 **Remove from group**。
+
+1. Choose **New group**, enter a name and select a color. This adds one blank tab. To group a page you already have open, right-click its tab, enter the name and choose **Create group**.
+2. Drag another tab onto the colored heading to add it. Drop above or below a tab to set its position. Drag a group heading to move all its tabs together. Pinned tabs stay first within their group.
+3. Drag a tab over **Drop here to ungroup** or the empty area below the list to take it out. You can also right-click the tab and select a destination or **Remove from group**. Hold near either edge to scroll. Esc or releasing outside the sidebar cancels the drag.
+4. Click a heading to collapse or expand it. **+** adds a tab inside that group. **•••** opens the name, color, save, ungroup and close controls. **Ungroup** keeps the pages open. Closing the group asks for confirmation.
+5. **Ctrl+G** opens the group switcher. **Ctrl+S** saves a copy of the group's web addresses. Open **Saved groups** to bring back a copy in any Space. Blank tabs are omitted from saved copies.
+
+<p align="center">
+  <img src="docs/move-tab.png" alt="Right-click a tab and choose the destination under Move tab" width="395">
+  <img src="docs/edit-group.png" alt="Open a group heading's menu to rename, recolor, save or ungroup" width="395">
+</p>
+
+**Ctrl+T** opens an ungrouped tab. **Ctrl+Tab** cycles through this Space. **Ctrl+W** closes the selected tab. Closing a new tab returns to its source when available, with visible split panes taking priority. Middle-click closes the tab under the pointer. On restart Sable restores group order, colors, collapsed headings, selected tabs and regular split positions. Visible panes load first. Form contents, navigation history and playback positions may be lost.
+
+Use the sidebar icon or **Ctrl+Shift+E** to collapse the sidebar. Hover over the compact strip to see titles and drag tabs, then move away to hide them. The website keeps its width. **Settings → Appearance → Expand on hover** controls this behavior.
+
+Choose **Personal** at the bottom of the sidebar or press **Ctrl+Shift+J** to manage Spaces. Each Space remembers its tabs and split. All regular Spaces use the same sign-in data and extensions. Removing a Space keeps its tabs and gives conflicting group names a numbered suffix.
 
 <p align="center">
   <img src="docs/spaces.png" alt="Moving an existing tab between two spaces" width="387">
@@ -70,13 +88,17 @@ Choose **Split view → Play on the left** to start or dock Play. The left pane 
 
 ![Play window settings](docs/settings-play.png)
 
-Choose **Focus**, **AFK** or **Pause** in the game window. In borderless and full screen, move to the top center to reveal the controls. **Settings → Play window** and the game's own controls share CPU and AFK settings. Auto caps the Play process group at 75% when active, 25% in the background and 10% in AFK or Pause. Manual limits are 75%, 50%, 25% and Off. Windows job support is required. Regular tabs and in-tab profiles stay outside this limit.
+遊戲保持亮屏預設開啟。撳 **Settings → Play window → Keep screen on** 可以切換。畫面見到遊戲，而且用緊 **Focus**，就算喺右邊分頁打字，左邊遊戲仍可保持亮屏。切換 **AFK**、**Pause**、隱藏或最小化遊戲之後，就會跟返 Windows 原有設定。
+
+Choose **Focus**, **AFK** or **Pause** in the game window. In borderless and full screen, move to the top center to reveal the controls. **Settings → Play window** and the game's own controls share CPU, AFK and display settings. Auto caps the Play process group at 75% when active, 25% in the background and 10% in AFK or Pause. Manual limits are 75%, 50%, 25% and Off. Windows job support is required. Regular tabs and in-tab profiles stay outside this limit.
 
 | Profile | Behavior |
 | --- | --- |
-| Focus | Visible page, normal memory target and audio |
+| Focus | Visible game, normal memory target and audio, with the option to keep the display on |
 | AFK | Hidden page, low memory target and optional mute. Sable does not explicitly suspend the page. |
 | Pause | Hidden and muted. Requests WebView2 suspension of scripts and animation. |
+
+**Keep screen on** defaults to On. While a game is visible in **Focus**, Sable asks Windows to prevent idle display timeout and system sleep. The request ends when you minimize or hide the game, enter AFK or Pause, or leave Play. The option is in **Settings → Play window** and the game's profile controls. In-tab profiles keep their own setting. [Windows power requests](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest) leave the power plan unchanged and respect manual sleep.
 
 Use **Ctrl+Shift+A** to toggle AFK. Auto AFK defaults to off. Choose minimization or one or five minutes away from the window. Auto AFK returns to Focus when you come back. Manual AFK stays on until you change it. A game can pause or disconnect when hidden. Running the isolated window alongside the browser costs extra memory because the isolated profile has its own Chromium processes. GPU, DWM, memory and network resources remain shared. The CPU limit cannot guarantee frame rate or responsiveness.
 
@@ -117,7 +139,7 @@ Press **Ctrl+Shift+B** and select **Setup guide** to open the bilingual offline 
 
 The exporter supports bookmarks and folder paths, open windows and tab groups, recently closed pages, history, reading list and top sites, subject to the source browser's APIs. It excludes private windows and non-web URLs. Passwords, cookies, payment data, active sign-in sessions and extension settings are outside this transfer.
 
-On Windows press **Ctrl+Shift+B** and **Choose file**. Review the counts and toggle categories. Open and recently closed tabs are copied to saved groups without opening pages. **Ctrl+H** searches local imports. A folder path, pinned flag or group color is metadata where the destination has no equivalent control. Library bookmarks can sync if selected. Other imported data stays local. Clear removes the local index and leaves site engine settings intact. Separate copies in Library or saved groups must be removed separately.
+On Windows press **Ctrl+Shift+B** and **Choose file**. Review the counts and toggle categories. Open and recently closed tabs are copied to saved groups without opening pages. **Ctrl+H** searches local imports. On new tab-group imports Sable maps supported group colors to its palette and keeps the selected tab and pin flags. Folder paths stay in the local archive. Library bookmarks can sync if selected. Other imported data stays local. Clear removes the local index and leaves site engine settings intact. Separate copies in Library or saved groups must be removed separately.
 
 ## Extensions and Bitwarden
 
@@ -161,6 +183,8 @@ pwsh -NoProfile -File ./scripts/Android.ps1 -Fetch
 
 The initial Windows build fetches a project-local Rust GNU toolchain, LLVM-MinGW, locked crate dependencies and Servo. Scripts check the pinned downloads. Omit `-Fetch` for subsequent offline builds. The Android script uses JDK 17 or newer and the Android SDK platform and build tools 36.x. It can use Android Studio's bundled JDK, or set `JAVA_HOME` and `ANDROID_HOME` explicitly.
 
-Outputs are under `dist`. Keep the generated `.tools/signing` directory private and back it up securely if you need to update the same Android installation. The Windows executable is unsigned. Runtime data lives under `%LOCALAPPDATA%\Sable` with an independent `Play` subfolder. Local records and transfers contain plain-text URLs.
+Outputs are under `dist`. Run `pwsh -NoProfile -File ./scripts/Verify.ps1` to check the ZIP, APK and matching `.apk.idsig` file and write `dist/SHA256SUMS.txt`. For a regular phone install, use the APK. Add `-Stage` to both build commands and the verification command to test outputs under `target` before updating `dist`.
+
+Keep the generated `.tools/signing` directory private and back it up securely if you need to update the same Android installation. The Windows executable is unsigned. Runtime data lives under `%LOCALAPPDATA%\Sable` with an independent `Play` subfolder. Local records and transfers contain plain-text URLs.
 
 See [testing and measured limits](docs/TESTING.md), the [bilingual quick guide](Getting%20Started.txt) and [component notices](THIRD-PARTY.md).
