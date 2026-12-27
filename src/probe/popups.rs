@@ -68,6 +68,46 @@ impl Probe {
                 && a.tabs.len() == 1
                 && a.current().ticket == self.ticket =>
             {
+                Self::key(a, VK_F10.0);
+                self.advance(253, "Open game controls on the borderless window");
+            }
+            253 if a.fullscreen.as_ref().is_some_and(|s| s.borderless) => {
+                let control = a.fullscreen.as_ref().unwrap().exit_control();
+                unsafe {
+                    capture(control, &self.folder.join("game-controls.bmp"));
+                }
+                if self.click_control(a, Action::SetProfile(player::Profile::Afk)) {
+                    self.advance(254, "Clicked AFK directly on the game window");
+                }
+            }
+            254 if a.resting() && a.fullscreen.is_some() => {
+                if self.click_control(a, Action::SetProfile(player::Profile::Pause)) {
+                    self.advance(255, "Clicked Pause on the same window");
+                }
+            }
+            255 if a.current().page.as_ref().is_some_and(|p| p.suspended) => {
+                if self.click_control(a, Action::SetProfile(player::Profile::Focus)) {
+                    self.advance(256, "Clicked Focus from suspended page");
+                }
+            }
+            256 if a.current().ticket == self.ticket
+                && a.fullscreen.as_ref().is_some_and(|s| s.borderless)
+                && a.current()
+                    .page
+                    .as_ref()
+                    .is_some_and(|p| p.check_profile(true, false, false, false)) =>
+            {
+                self.click_fixture(
+                    a,
+                    257,
+                    "Resumed and clicked a link without leaving the borderless game",
+                );
+            }
+            257 if ready("Second local page") && a.current().opener == Some(self.ticket) => {
+                event(Action::Back);
+                self.advance(258, "Use Back to return to the game");
+            }
+            258 if ready("Results ready") && a.current().ticket == self.ticket => {
                 self.end(a, "PASS");
             }
             220 => {

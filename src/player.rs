@@ -1,6 +1,8 @@
 //! Play can use the current tab or a separate WebView2 data directory via --play.
 //! These controls only affect the game view.
+mod budget;
 use crate::model::{self, write_atomic};
+pub use budget::{Budget, GameJob};
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
@@ -67,6 +69,7 @@ pub struct Options {
     pub fullscreen_on_start: bool,
     pub mute: bool,
     pub trigger: Trigger,
+    pub cpu: Budget,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -74,6 +77,7 @@ impl Default for Options {
             fullscreen_on_start: false,
             mute: true,
             trigger: Trigger::Manual,
+            cpu: Budget::Auto,
         }
     }
 }
@@ -183,6 +187,7 @@ mod tests {
     fn fullscreen_preference_is_opt_in_and_remembers_other_options() {
         let mut o: Options = serde_json::from_str(r#"{"mute":false,"trigger":"Blur300"}"#).unwrap();
         assert!(!o.fullscreen_on_start);
+        assert_eq!(o.cpu, Budget::Auto);
         o.fullscreen_on_start = true;
         let o: Options = serde_json::from_slice(&serde_json::to_vec(&o).unwrap()).unwrap();
         assert!(o.fullscreen_on_start);

@@ -964,8 +964,8 @@ impl Probe {
                 self.snap(a, "play-full");
                 self.ticket = a.current().ticket;
                 self.baseline = frames;
-                unsafe {
-                    let _ = PostMessageW(Some(ctrl), WM_LBUTTONUP, WPARAM(0), LPARAM(1));
+                if !self.click_control(a, Action::ExitPanel) {
+                    return;
                 }
                 self.advance(
                     54,
@@ -982,6 +982,9 @@ impl Probe {
             }
             41 if waited >= 1100 && frames > 3 && profile(true, false, false, false) => {
                 self.cpu = Cpu::read(a).unwrap_or_default();
+                if !self.verify_budget(a, Some(75)) {
+                    return;
+                }
                 self.baseline = frames;
                 self.advance(51, "Focus active. Counting animation callbacks.");
             }
@@ -1005,6 +1008,9 @@ impl Probe {
             43 if waited >= 1100 && profile(false, true, true, false) => {
                 self.cpu = Cpu::read(a).unwrap_or_default();
                 self.baseline = frames;
+                if !self.verify_budget(a, Some(10)) {
+                    return;
+                }
                 self.advance(52, "AFK hidden, LOW and muted. Not suspended");
             }
             52 if waited >= 5500 => {
@@ -1024,6 +1030,9 @@ impl Probe {
                 self.advance(45, "AFK sound override verified");
             }
             45 if profile(false, true, true, true) => {
+                if !self.verify_budget(a, Some(10)) {
+                    return;
+                }
                 self.snap(a, "paused");
                 event(Action::SetProfile(Profile::Focus));
                 self.advance(46, "Pause acknowledged by WebView2, hidden, muted and LOW");
@@ -1162,13 +1171,7 @@ impl Probe {
                     self.end(a, "FAIL no full screen button");
                     return;
                 };
-                let x = (area.mid() as f32 * a.scale) as isize;
-                let y = (area.cy() as f32 * a.scale) as isize;
-                unsafe {
-                    for m in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
-                        let _ = PostMessageW(Some(a.hwnd), m, WPARAM(0), LPARAM((y << 16) | x));
-                    }
-                }
+                Self::click_area(a.hwnd, *area, a.scale);
                 self.advance(61, "Regular toolbar full screen button clicked");
             }
             61 if Self::covers_screen(a) => {

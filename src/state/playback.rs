@@ -3,6 +3,20 @@
 use super::*;
 
 impl App {
+    pub(super) fn apply_game_budget(&mut self) {
+        let (Some(job), Some(player)) = (&mut self.game_job, &self.player) else {
+            return;
+        };
+        let limit = player
+            .options
+            .cpu
+            .limit(player.mode, self.active && !self.minimized);
+        if job.apply(limit).is_err() {
+            self.game_job = None;
+            self.notice("Windows could not apply the game CPU limit.");
+        }
+    }
+
     pub(super) fn set_profile(&mut self, profile: Profile) {
         if self.current().page.is_none() && profile != Profile::Focus {
             self.notice("Load a game first.");
@@ -10,9 +24,15 @@ impl App {
         }
         if let Some(player) = self.player.as_mut() {
             player.manual(profile);
-            self.set_full(false);
+            if self.fullscreen.as_ref().is_some_and(|s| !s.borderless) && profile != Profile::Focus
+            {
+                self.set_full(false);
+            }
             self.set_panel(Panel::Page);
             if profile == Profile::Focus {
+                if let Some(s) = self.fullscreen.as_mut() {
+                    s.hide_controls();
+                }
                 self.focus_web();
             }
         }

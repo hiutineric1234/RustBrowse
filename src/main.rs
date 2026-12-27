@@ -2,6 +2,7 @@
 mod bitwarden;
 mod chromium;
 mod commands;
+mod default_browser;
 mod edit;
 mod keys;
 mod model;
@@ -89,6 +90,12 @@ fn shortcut(key: u32) -> Option<Action> {
 }
 fn init() -> Result<(), String> {
     let argv: Vec<_> = std::env::args().skip(1).collect();
+    if let [arg] = argv.as_slice() {
+        if matches!(arg.as_str(), "--register-browser" | "--unregister-browser") {
+            return default_browser::register(arg == "--register-browser");
+        }
+    }
+    let address = default_browser::address(&argv)?;
     let private = argv.iter().any(|a| a == "--incognito");
     let play = !private && argv.iter().any(|a| a == "--play");
     #[cfg(debug_assertions)]
@@ -139,6 +146,7 @@ fn init() -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
             if GetLastError() == ERROR_ALREADY_EXISTS {
+                let _ = CloseHandle(_instance);
                 if let Ok(w) = FindWindowW(class, PCWSTR::null()) {
                     if IsIconic(w).as_bool() {
                         let _ = ShowWindow(w, SW_RESTORE);
@@ -146,9 +154,12 @@ fn init() -> Result<(), String> {
                     let _ = SetForegroundWindow(w);
                     if private {
                         let _ = PostMessageW(Some(w), PRIVATE_TAB, WPARAM(0), LPARAM(0));
+                    } else if !play && address.is_some_and(|url| !default_browser::send(w, url)) {
+                        return Err("The browser could not receive this link. If Sable was updated, restart it and try again.".into());
                     }
+                } else if address.is_some() && !play && !private {
+                    return Err("Sable is still starting. Please open the link again.".into());
                 }
-                let _ = CloseHandle(_instance);
                 return Ok(());
             }
         }
@@ -244,11 +255,11 @@ fn init() -> Result<(), String> {
         app.schedule();
         DATA.with(|d| *d.borrow_mut() = Some(app));
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        if let Some(url) = argv.iter().find(|s| !private && model::web(s)) {
+        if let Some(url) = address.filter(|_| !private) {
             if !play && DATA.with(|d| d.borrow().as_ref().is_some_and(|a| !a.home())) {
                 post(hwnd, Event::Action(Action::New));
             }
-            post(hwnd, Event::Action(Action::Go(url.clone())));
+            post(hwnd, Event::Action(Action::Go(url.to_owned())));
         } else {
             post(hwnd, Event::Restore);
         }
@@ -365,6 +376,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_DESTROY => {
             PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        WM_COPYDATA => {
+            let regular = DATA.with(|d| {
+                d.try_borrow()
+                    .is_ok_and(|s| s.as_ref().is_some_and(|a| !a.isolated && !a.private))
+            });
+            if regular {
+                if let Some(url) = default_browser::receive(lp) {
+                    post(hwnd, Event::External(url));
+                    return LRESULT(1);
+                }
+            }
             return LRESULT(0);
         }
         PRIVATE_TAB => {

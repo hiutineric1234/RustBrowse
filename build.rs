@@ -58,14 +58,16 @@ fn main() {
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(dir.join("sable.ico"), icon()).unwrap();
     fs::copy("assets/sable.manifest", dir.join("sable.manifest")).unwrap();
+    let version = env::var("CARGO_PKG_VERSION").unwrap();
+    let numeric = format!("{},0", version.replace('.', ","));
     fs::write(
         dir.join("sable.rc"),
         r#"
 101 ICON "sable.ico"
 1 24 "sable.manifest"
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION @NUMBERS@
+PRODUCTVERSION @NUMBERS@
 FILETYPE 1
 BEGIN
   BLOCK "StringFileInfo"
@@ -74,8 +76,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription","Sable Browser\0"
       VALUE "ProductName","Sable\0"
-      VALUE "FileVersion","0.1.0\0"
-      VALUE "ProductVersion","0.1.0\0"
+      VALUE "FileVersion","@VERSION@\0"
+      VALUE "ProductVersion","@VERSION@\0"
     END
   END
   BLOCK "VarFileInfo"
@@ -83,7 +85,9 @@ BEGIN
     VALUE "Translation", 0x0409, 1200
   END
 END
-"#,
+"#
+        .replace("@NUMBERS@", &numeric)
+        .replace("@VERSION@", &version),
     )
     .unwrap();
     let msvc = env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc";

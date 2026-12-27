@@ -1772,6 +1772,11 @@ impl App {
         let mute = player.options.mute;
         let auto = player.options.trigger.name();
         let full_start = player.options.fullscreen_on_start;
+        let cpu = if self.game_job.is_some() {
+            player.options.cpu.label()
+        } else {
+            "Unavailable"
+        };
         let w = (self.w - 72).min(700);
         let x = (self.w - w) / 2;
         let y = (self.h / 2 - 187).clamp(64, 114);
@@ -1783,7 +1788,15 @@ impl App {
             self.fg(),
             false,
         );
-        if self.current().live() && !self.resting() {
+        if self.fullscreen.is_some() {
+            self.btn(
+                p,
+                bx(x + w - 175, y + 2, 175, 39),
+                "Back to game",
+                Action::ExitPanel,
+                2,
+            );
+        } else if self.current().live() && !self.resting() {
             self.btn(
                 p,
                 bx(x + w - 175, y + 2, 175, 39),
@@ -1872,15 +1885,24 @@ impl App {
         );
         self.btn(
             p,
-            bx(x, y + 331, w, 43),
+            bx(x, y + 331, if self.isolated { w / 2 - 5 } else { w }, 43),
             if full_start {
-                "Start games in full screen    ·    On"
+                "Start in full screen    ·    On"
             } else {
-                "Start games in full screen    ·    Off"
+                "Start in full screen    ·    Off"
             },
             Action::AutoFull,
             if full_start { 2 } else { 0 },
         );
+        if self.isolated {
+            self.btn(
+                p,
+                bx(x + w / 2 + 5, y + 331, w / 2 - 5, 43),
+                &format!("Game CPU limit    ·    {cpu}"),
+                Action::GameCpu,
+                2,
+            );
+        }
         p.text(
             bx(x, y + 382, w, 26),
             "Auto AFK returns to Focus when you come back. Manual choices stay in effect.",
@@ -1890,7 +1912,7 @@ impl App {
             true,
         );
         let hint = if self.isolated {
-            "Choose AFK to reduce background work. Press Esc to leave full screen."
+            "Auto CPU limit uses 75% in front, 25% in the background and 10% in AFK or Pause."
         } else {
             "Choose Browser to return to your tabs. Adjust shortcuts in the Tools menu."
         };

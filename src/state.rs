@@ -68,6 +68,7 @@ pub enum Panel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Incognito,
+    DefaultBrowser,
     EndPrivate,
     Sound(music::Control),
     Play,
@@ -76,6 +77,7 @@ pub enum Action {
     AfkSound,
     AfkTrigger,
     AutoFull,
+    GameCpu,
     Archive(usize),
     Import,
     FindSources,
@@ -177,6 +179,7 @@ impl Action {
 }
 pub enum Event {
     Restore,
+    External(String),
     ServoLocation,
     Extensions(u64, Result<Vec<chromium::Extension>, String>),
     ExtensionAction(String, tools::ExtensionAction),
@@ -238,6 +241,7 @@ pub struct App {
     review: Option<transfer::Review>,
     pub player: Option<Player>,
     pub isolated: bool,
+    pub game_job: Option<player::GameJob>,
     pub private: bool,
     pub music: music::Music,
     pub prefs: Prefs,
@@ -346,6 +350,12 @@ impl App {
             base,
             player,
             isolated: play,
+            // Install the Play-only job before creating its WebView2 environment.
+            game_job: if play {
+                player::GameJob::create().ok()
+            } else {
+                None
+            },
             private,
             music: Default::default(),
             archive: Default::default(),
@@ -612,6 +622,7 @@ impl App {
             if let Some(player) = self.player.as_mut() {
                 player.update(self.active, self.minimized, Instant::now());
             }
+            self.apply_game_budget();
             let show = !self.minimized && self.panel.shows_page() && !self.resting();
             let groups = self.panel.uses_edit();
             let cover_home = self.panel.floating() && self.home() && !self.top_edit;
@@ -785,7 +796,10 @@ impl App {
         ) {
             self.extensions.clear();
         }
-        if self.fullscreen.is_some() && p != Panel::Page {
+        if self.fullscreen.is_some()
+            && p != Panel::Page
+            && !(self.player.is_some() && p == Panel::Profiles)
+        {
             self.set_full(false);
         }
         if p != Panel::Sync {
@@ -869,13 +883,18 @@ impl App {
         if self.fullscreen.is_none() {
             return;
         }
-        let show = !self.minimized && !self.resting();
+        let show = !self.minimized && self.panel == Panel::Page;
+        let mode = self.player.as_ref().map(|p| p.mode);
         if let Some(screen) = self.fullscreen.as_mut() {
-            screen.update(self.hwnd, show, self.w, self.scale);
+            screen.update(self.hwnd, show, self.w, self.scale, mode);
         }
     }
     fn enter_screen(&mut self, borderless: bool) {
-        if self.minimized || self.resting() || !self.current().live() || self.fullscreen.is_some() {
+        if self.minimized
+            || (self.resting() && !borderless)
+            || !self.current().live()
+            || self.fullscreen.is_some()
+        {
             return;
         }
         if let Some(p) = &mut self.player {
@@ -1003,6 +1022,8 @@ impl App {
                 | Action::AfkSound
                 | Action::AfkTrigger
                 | Action::AutoFull
+                | Action::Borderless
+                | Action::GameCpu
                 | Action::ExitPanel
                 | Action::ToggleOled
                 | Action::Dismiss
@@ -1013,8 +1034,7 @@ impl App {
                 | Action::Back
                 | Action::Forward
                 | Action::Reload
-                | Action::Full
-                | Action::Borderless => {
+                | Action::Full => {
                     if self.resting() {
                         self.set_profile(Profile::Focus);
                         return;
@@ -1031,6 +1051,13 @@ impl App {
         }
         match a {
             Action::Incognito => unreachable!(),
+            Action::DefaultBrowser => {
+                self.set_panel(Panel::Page);
+                match default_browser::open_settings(self.hwnd) {
+                    Ok(()) => self.notice("Choose Sable for HTTP and HTTPS in Windows Settings."),
+                    Err(error) => self.notice(error),
+                }
+            }
             Action::Sound(c) => self.sound(c),
             Action::EndPrivate => {
                 if self.private {
@@ -1050,9 +1077,16 @@ impl App {
                 }
             }
             Action::SetProfile(profile) => self.set_profile(profile),
-            Action::AfkSound | Action::AfkTrigger | Action::AutoFull => {
+            Action::AfkSound | Action::AfkTrigger | Action::AutoFull | Action::GameCpu => {
+                if a == Action::GameCpu && self.game_job.is_none() {
+                    self.notice("Windows CPU control is unavailable for this window.");
+                    self.refresh();
+                    return;
+                }
                 if let Some(p) = self.player.as_mut() {
-                    if a == Action::AutoFull {
+                    if a == Action::GameCpu {
+                        p.options.cpu = p.options.cpu.next();
+                    } else if a == Action::AutoFull {
                         p.options.fullscreen_on_start = !p.options.fullscreen_on_start;
                     } else if a == Action::AfkSound {
                         p.options.mute = !p.options.mute;
@@ -1453,7 +1487,9 @@ impl App {
             }
             Action::ExitPanel => {
                 let preserve = self.panel.floating() && edit::modified(self.edit);
-                self.set_full(false);
+                if self.panel != Panel::Profiles {
+                    self.set_full(false);
+                }
                 self.set_panel(Panel::Page);
                 if preserve {
                     unsafe {
@@ -1848,6 +1884,17 @@ impl App {
             }
             Event::ServoLocation => self.sync_servo(),
             Event::Restore => self.select(self.sel),
+            Event::External(url) => {
+                if !self.private && !self.isolated && navigable(&url) {
+                    if self.player.is_some() {
+                        self.back_to_browser(true);
+                    } else if !self.home() || edit::modified(self.edit) {
+                        self.new_tab();
+                    }
+                    self.load(url);
+                    self.store_tabs();
+                }
+            }
             Event::Action(a) => self.do_action(a),
             Event::Activate(yes) => {
                 self.active = yes;
@@ -1931,6 +1978,15 @@ impl App {
                 match res {
                     Ok(page) => {
                         page.appearance(self.prefs.oled);
+                        // An externally hosted runtime must never receive an
+                        // unrelated process limit or a misleading status label.
+                        if self
+                            .game_job
+                            .as_ref()
+                            .is_some_and(|job| !job.contains(page.pid))
+                        {
+                            self.game_job = None;
+                        }
                         let result = page.open(&t.url);
                         if let Err(e) = result {
                             t.fail(e.to_string());

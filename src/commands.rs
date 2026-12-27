@@ -49,6 +49,7 @@ commands! {
     Folder, Main, "extensions", "Extensions", "puzzle", A::Show(P::Addons), None;
     Keys, Main, "bindings", "Keyboard shortcuts", "keyboard", A::Show(P::Keys), None;
     Search, Main, "search", "Search engine", "search", A::Show(P::Search), None;
+    DefaultBrowser, Main, "default-browser", "Default browser", "globe", A::DefaultBrowser, None;
     Sites, Main, "sites", "Home shortcuts", "house", A::Show(P::Sites), None;
     Groups, Main, "groups", "Tab groups", "rail", A::Show(P::Groups(false)), Some(ctrl(0x47));
     Library, Main, "library", "Bookmarks", "save", A::Show(P::Library(false)), Some(ctrl(0x42));
