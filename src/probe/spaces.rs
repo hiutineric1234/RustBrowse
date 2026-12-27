@@ -32,7 +32,7 @@ impl Probe {
             false
         }
     }
-    fn type_name(&mut self, a: &App, name: &str) {
+    pub(super) fn type_name(&mut self, a: &App, name: &str) {
         let Some(entry) = a
             .popup
             .as_ref()
@@ -79,11 +79,9 @@ impl Probe {
             }
             262 if a.peek_rail => {
                 self.snap(a, "tabs-hover");
-                if !a
-                    .popup
-                    .as_ref()
-                    .is_some_and(|p| p.in_front(a.hwnd) && p.target(&Action::Close(0)).is_some())
-                    || self.normal != a.bounds()
+                if !a.popup.as_ref().is_some_and(|p| {
+                    p.in_front(a.hwnd) && p.target(&Action::Close(a.tabs[0].id)).is_some()
+                }) || self.normal != a.bounds()
                     || !same()
                 {
                     self.end(
@@ -102,13 +100,13 @@ impl Probe {
                 self.advance(264, "No renderer movement entering or leaving hover");
             }
             264 if a.rail_width() > 56 && same() => {
-                let Some(row) = self.target_main(a, Action::Select(0)) else {
+                let Some(row) = self.target_main(a, Action::Select(a.tabs[0].id)) else {
                     return;
                 };
                 Self::point(a.hwnd, WM_RBUTTONUP, row.mid(), row.cy(), a.scale);
                 self.advance(265, "Right-click the inactive tab");
             }
-            265 if a.panel == Panel::Groups(false) && a.subject_index() == Some(0) => {
+            265 if a.panel == Panel::TabGroups && a.subject_index() == Some(0) => {
                 self.snap(a, "groups-popup");
                 if !same() || a.current().ticket != self.ticket {
                     self.end(a, "FAIL grouping changed the active view");
@@ -141,7 +139,7 @@ impl Probe {
                 self.advance(269, "Save the active group");
             }
             269 if a.panel == Panel::Groups(true)
-                && a.saved.first().is_some_and(|s| s.tabs.len() == 1) =>
+                && a.saved().first().is_some_and(|s| s.tabs.len() == 1) =>
             {
                 self.snap(a, "groups-saved");
                 if self.click_popup(a, Action::Show(Panel::Spaces)) {
@@ -184,7 +182,7 @@ impl Probe {
                 event(Action::Organize(O::Tab(a.current().id)));
                 self.advance(277, "Pin this tab");
             }
-            277 if a.panel == Panel::Groups(false) => {
+            277 if a.panel == Panel::TabGroups => {
                 if self.click_popup(a, Action::Organize(O::Pin)) {
                     self.advance(278, "Pin without touching the other space");
                 }
@@ -253,7 +251,7 @@ impl Probe {
                 && a.tabs.iter().all(|t| t.space == 0) =>
             {
                 event(Action::CloseCurrent);
-                event(Action::Select(1));
+                event(Action::Select(a.tabs[1].id));
                 self.advance(289, "The old group and both original pages survived");
             }
             289 if a.current().ticket == self.ticket && same() => {

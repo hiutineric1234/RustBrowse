@@ -213,7 +213,7 @@ impl Popup {
         }
         self.refresh();
     }
-    fn input(&mut self, owner: HWND, msg: u32, lp: LPARAM, tabs: &[state::Tab], private: bool) {
+    fn input(&mut self, owner: HWND, msg: u32, lp: LPARAM) {
         let x = (lp.0 as i16 as f32 / self.scale) as i32;
         let y = ((lp.0 >> 16) as i16 as f32 / self.scale) as i32;
         let mut hit = self
@@ -222,19 +222,6 @@ impl Popup {
             .rev()
             .find(|(r, _)| r.has(x, y))
             .map(|(_, a)| a.clone());
-        if self.rail && matches!(msg, WM_RBUTTONUP | WM_MBUTTONUP) {
-            if let Some(Action::Select(index) | Action::Close(index)) = hit {
-                if msg == WM_MBUTTONUP {
-                    post(owner, Event::Action(Action::Close(index)));
-                } else if let Some(t) = tabs.get(index).filter(|_| !private) {
-                    post(
-                        owner,
-                        Event::Action(Action::Organize(state::Organize::Tab(t.id))),
-                    );
-                }
-            }
-            return;
-        }
         if msg == WM_MOUSELEAVE {
             if self.rail {
                 post(owner, Event::RailPeek(false));
@@ -482,12 +469,26 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return LRESULT(0);
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_CAPTURECHANGED
-        | WM_RBUTTONUP | WM_MBUTTONUP => {
+        | WM_CANCELMODE | WM_RBUTTONUP | WM_MBUTTONUP => {
             DATA.with(|d| {
                 if let Ok(mut state) = d.try_borrow_mut() {
                     if let Some(a) = state.as_mut() {
+                        if let Some(pop) = a.popup.as_ref().filter(|p| p.rail) {
+                            let x = (lp.0 as i16 as f32 / pop.scale) as i32;
+                            let y = ((lp.0 >> 16) as i16 as f32 / pop.scale) as i32;
+                            let area = bx(0, 0, pop.area.w, pop.area.h);
+                            let hit = pop
+                                .hits
+                                .iter()
+                                .rev()
+                                .find(|(r, _)| r.has(x, y))
+                                .map(|(_, a)| a.clone());
+                            if a.rail_input(hwnd, msg, (x, y), area, hit.as_ref()) {
+                                return;
+                            }
+                        }
                         if let Some(pop) = a.popup.as_mut() {
-                            pop.input(a.hwnd, msg, lp, &a.tabs, a.private);
+                            pop.input(a.hwnd, msg, lp);
                         }
                     }
                 }

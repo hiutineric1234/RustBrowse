@@ -1,4 +1,10 @@
+use super::organizer::accent;
 use super::*;
+use crate::state::{
+    drag::{FIRST, STEP},
+    rail::{Destination, Header},
+    Organize as O,
+};
 
 impl App {
     pub(super) fn rail_header(&mut self, p: &mut Canvas, limit: i32, tip: Option<&str>) {
@@ -11,7 +17,11 @@ impl App {
         );
         let right = limit - 10;
         if right > 231 {
-            let count = self.group_tabs().len();
+            let count = self
+                .tabs
+                .iter()
+                .filter(|t| t.space == self.current().space)
+                .count();
             let badge = bx(190, 11, 36, 26);
             p.glass(badge, 8, self.field());
             p.text(
@@ -114,9 +124,9 @@ impl App {
                 }
             }
         }
-        let indices = self.group_tabs();
-        let n = indices.len();
-        let current = indices.iter().position(|i| *i == self.sel).unwrap_or(0);
+        let rail = self.rail();
+        let n = rail.rows.len();
+        let current = rail.current;
         let slots = self.rail_slots();
         self.first = self.first.min(n.saturating_sub(slots));
         if !self.manual_scroll {
@@ -125,29 +135,80 @@ impl App {
                 .min(current)
                 .max((current + 1).saturating_sub(slots));
         }
-        let label = if narrow {
-            format!("{}/{}", current + 1, n)
-        } else if n > slots {
-            format!("{}–{} of {n}", self.first + 1, self.first + slots)
-        } else if self.private {
-            "Private tabs".to_owned()
+        let dragging = self.tab_drag.as_ref().is_some_and(|d| d.active());
+        let preview = self.tab_drag.as_ref().and_then(|d| d.preview.clone());
+        if dragging && !narrow {
+            let hint = preview.as_ref().map_or_else(
+                || {
+                    if self.tab_drag.as_ref().is_some_and(|d| d.whole()) {
+                        "Drag to reorder groups"
+                    } else {
+                        "Drop here to ungroup"
+                    }
+                },
+                |p| p.label.as_str(),
+            );
+            let r = bx(9, top + 54, w - 18, 28);
+            p.glass(r, 8, TINT);
+            p.text(
+                r.inner(3),
+                hint,
+                12,
+                true,
+                preview.as_ref().and_then(|p| p.color).map_or(MINT, accent),
+                true,
+            );
+        } else if !narrow && !self.private {
+            let create = bx(9, top + 54, 108, 28);
+            let hot = self.target(create, Action::Show(Panel::EditGroup(None)));
+            if hot {
+                p.glass(create, 8, HOT);
+            }
+            p.icon(
+                "new",
+                create.x + 16,
+                create.cy(),
+                if hot { MINT } else { SOFT },
+            );
+            p.text(
+                bx(create.x + 30, create.y, 78, 28),
+                "New group",
+                13,
+                true,
+                if hot { MINT } else { 0xb9ccc8 },
+                false,
+            );
+            if n <= slots && w >= 208 {
+                p.text(
+                    bx(w - 87, top + 54, 75, 28),
+                    "Drag tabs",
+                    12,
+                    false,
+                    SOFT,
+                    true,
+                );
+            }
         } else {
-            "Open tabs".to_owned()
-        };
-        p.text(
-            bx(
-                if narrow { 0 } else { 16 },
-                top + 54,
-                if narrow { w } else { w - 92 },
-                28,
-            ),
-            &label,
-            12,
-            true,
-            SOFT,
-            narrow,
-        );
-        if n > slots && !narrow {
+            let label = if narrow {
+                format!("{}/{}", current + 1, n)
+            } else {
+                "Private tabs".into()
+            };
+            p.text(
+                bx(
+                    if narrow { 0 } else { 16 },
+                    top + 54,
+                    if narrow { w } else { w - 92 },
+                    28,
+                ),
+                &label,
+                12,
+                true,
+                SOFT,
+                narrow,
+            );
+        }
+        if n > slots && !narrow && !dragging {
             for (x, icon, delta) in [(w - 72, "up", -1), (w - 41, "down", 1)] {
                 self.icon_button(
                     p,
@@ -158,10 +219,29 @@ impl App {
                 );
             }
         }
-        for (row, &index) in indices.iter().skip(self.first).take(slots).enumerate() {
-            let a = bx(8, top + 86 + 43 * row as i32, w - 16, 38);
-            let hot =
-                self.target(a, Action::Select(index)) || self.hover == Some(Action::Close(index));
+        for (row, entry) in rail.rows.iter().skip(self.first).take(slots).enumerate() {
+            let index = entry.index;
+            let y = top + FIRST + STEP * row as i32;
+            let ink = entry.color.map_or(ink, accent);
+            if let Some(header) = entry.header {
+                let dest = preview.as_ref().is_some_and(|p| {
+                    matches!(&p.destination,
+                    Destination::Append(g) if g == &self.tabs[index].group)
+                });
+                self.group_header(p, bx(8, y, w - 16, 38), index, header, ink, dest);
+                continue;
+            }
+            let inset = if entry.color.is_some() && !narrow {
+                12
+            } else {
+                0
+            };
+            if inset != 0 {
+                p.rounded(bx(11, y - 4, 3, STEP), 2, ink);
+            }
+            let a = bx(8 + inset, y, w - 16 - inset, 38);
+            let id = self.tabs[index].id;
+            let hot = self.target(a, Action::Select(id)) || self.hover == Some(Action::Close(id));
             let active = index == self.sel;
             let bg = if active {
                 if self.private {
@@ -232,7 +312,7 @@ impl App {
                     false,
                 );
                 let close = bx(w - 40, a.y + 6, 26, 26);
-                let hovered = self.target(close, Action::Close(index));
+                let hovered = self.target(close, Action::Close(id));
                 if hovered {
                     p.glass(close, 7, HOT);
                 }
@@ -244,6 +324,19 @@ impl App {
                         if hovered { self.fg() } else { SOFT },
                     );
                 }
+            }
+        }
+        if let Some(mark) = &preview {
+            if let Some(gap) = mark.gap {
+                let x = if mark.color.is_some() && !narrow {
+                    20
+                } else {
+                    7
+                };
+                let y = top + FIRST + STEP * gap as i32 - 3;
+                let color = mark.color.map_or(MINT, accent);
+                p.rounded(bx(x, y - 1, w - x - 7, 3), 2, color);
+                p.circle(x as f32, y as f32, 3., color);
             }
         }
         let y = bottom - 52;
@@ -299,7 +392,7 @@ impl App {
                 if !close {
                     p.text(
                         bx(w - 45, y, 32, r.h),
-                        &self.saved.len().to_string(),
+                        &self.saved().len().to_string(),
                         12,
                         true,
                         ink,
@@ -308,5 +401,81 @@ impl App {
                 }
             }
         }
+    }
+    fn group_header(
+        &mut self,
+        p: &mut Canvas,
+        a: Area,
+        index: usize,
+        header: Header,
+        ink: u32,
+        dest: bool,
+    ) {
+        let group = self.tabs[index].group.clone();
+        let hot = self.target(a, Action::Organize(O::ToggleGroup(group.clone())));
+        let selected = header.collapsed && self.current().group == group;
+        let bg = crate::paint::mix(
+            self.field(),
+            ink,
+            if dest {
+                90
+            } else if hot || selected {
+                55
+            } else {
+                27
+            },
+        );
+        if dest {
+            p.glass(a, 9, ink);
+        }
+        p.glass(if dest { a.inner(2) } else { a }, 9, bg);
+        if selected {
+            p.rounded(bx(2, a.y + 8, 3, 22), 2, ink);
+        }
+        let arrow = if header.collapsed { "next" } else { "down" };
+        if a.w < 84 {
+            p.icon(arrow, a.mid(), a.cy() - 7, ink);
+            p.text(
+                bx(a.x, a.y + 16, a.w, 20),
+                &header.count.to_string(),
+                12,
+                true,
+                ink,
+                true,
+            );
+            return;
+        }
+        let right = a.x + a.w;
+        p.icon(arrow, a.x + 14, a.cy(), ink);
+        p.text(
+            bx(a.x + 27, a.y, a.w - 121, 38),
+            &group,
+            14,
+            true,
+            ink,
+            false,
+        );
+        p.text(
+            bx(right - 93, a.y, 30, 38),
+            &header.count.to_string(),
+            12,
+            true,
+            ink,
+            true,
+        );
+        self.icon_button(
+            p,
+            bx(right - 62, a.y + 4, 29, 30),
+            "new",
+            Action::Organize(O::NewTabIn(group.clone())),
+            false,
+        );
+        self.icon_button(
+            p,
+            bx(right - 32, a.y + 4, 29, 30),
+            "more",
+            Action::Organize(O::EditGroup(group)),
+            false,
+        );
     }
 }

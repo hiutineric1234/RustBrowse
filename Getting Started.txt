@@ -1,4 +1,4 @@
-Sable 0.4  |  Windows x64
+Sable 0.5.0  |  Windows x64
 ==========================
 
 繁體中文
@@ -31,9 +31,15 @@ Sable 0.4  |  Windows x64
   會展開標題，移走就收返，網頁闊度保持不變。首頁 Add site 加網站，Edit sites 改名同排序。
 • Toolbar 可釘選工具，亦可以喺 ••• 各分類撳圖釘。Shortcuts 撳功能後直接按新組合鍵。
   Esc 取消，Delete 清除，Reset 還原一項。冇快速鍵嘅功能一樣撳得。以下係預設按鍵。
-• 右擊分頁或者按 Ctrl+G 開群組選單，可直接移動、釘選、分組同儲存。Ctrl+S 儲存成組
-  網址，Saved 開副本。左下角 Personal 或 Ctrl+Shift+J 可以建立、改名同切換 Space。
-  各 Space 記住自己嘅分頁同分割位置，一齊用普通視窗嘅登入資料。
+• 左邊撳 New group，輸入組名同揀顏色，會加一個空白分頁。想直接用已有分頁開組，
+  右擊嗰個分頁，輸入組名再撳 Create group。右擊亦可以釘選或揀現有群組。
+• 將分頁拖到有顏色嘅組名就會入組。拖到其他分頁上半或下半可以排序。想移出，
+  拖到上面嘅 Drop here to ungroup、清單下面空白位，或者右擊揀 Remove from group。
+  拖到上下邊緣會自動捲動。按 Esc 或喺左邊欄外放手就會取消。
+• 撳組名收合或展開，拖組名可以成組搬。組名旁邊 + 會喺組內開新分頁，••• 可以改名、
+  改顏色、儲存副本或關閉。Ungroup 會保留所有分頁。Ctrl+T 開未分組分頁。
+• Ctrl+G 揀群組，Ctrl+S 儲存成組網址，Saved groups 開副本。左下角 Personal 或
+  Ctrl+Shift+J 切換 Space。每個 Space 都會記住群組、分頁同分割位置，共用普通登入資料。
 • 撳 New tab 旁邊嘅分割掣或 Ctrl+Shift+D，揀 Add right 或 Add below，再揀已有分頁
   或 New pane，最多四格。拖分隔線調較大小，格頂 × 只移走嗰格。Exit split 退出分割。
   普通分頁重開時會還原網址同分割比例，先載入畫面上嘅分頁，表格同播放進度未必保留。
@@ -52,6 +58,9 @@ Sable 0.4  |  Windows x64
   Settings → Play window 可改 CPU 上限、Auto AFK、靜音同全螢幕。Auto 會為獨立遊戲
   設前景 75%、背景 25%、AFK 同 Pause 10% 嘅 CPU 上限，亦可手動揀 75%、50%、
   25% 或 Off。顯示卡同記憶體仍然共用。AFK 或 Pause 期間遊戲可能會斷線。
+• Keep screen on 預設開啟。Focus 顯示遊戲時，Windows 會收到保持亮屏同避免閒置睡眠嘅
+  請求。最小化、隱藏、AFK、Pause 或離開 Play 會釋放請求。想關閉，喺遊戲設定或
+  Settings → Play window 撳 Keep screen on。手動睡眠仍然生效，系統電源計劃唔會改。
 • 想計時掛機，喺遊戲視窗撳 Focus → AFK timer。無邊框、全螢幕或左邊遊戲格可直接
   撳秒錶圖示。揀 5、15、30 分鐘或 1 小時，亦可用 + / − 自訂時、分、秒。
   撳 Start AFK 即刻開始，到鐘會自動恢復 Focus 同播放提示音。縮細嘅視窗會保持縮細。
@@ -102,9 +111,18 @@ Everyday controls
 • Use Toolbar or a pin in a menu category to keep tools handy. Under Shortcuts, click a command
   and press the new keys. Esc cancels, Delete clears and Reset restores one command.
   Commands work without shortcuts. These instructions use the default keys.
-• Right-click a tab or press Ctrl+G to group, pin or move tabs. Ctrl+S saves a group snapshot.
-  Open Saved for a copy. Click Personal at the bottom left or press Ctrl+Shift+J to manage
-  Spaces. Each remembers its active tab and split. All regular Spaces share sign-in data.
+• New group creates a named, colored group with a blank tab. To use an existing page,
+  right-click its tab, enter a name and choose Create group, or choose an existing group.
+• Drag a tab onto a colored heading to join it. Drop above or below a tab to reorder.
+  Drag to the ungroup area above the list or empty space below it to move out. You can
+  also right-click and choose Remove from group. Hold near either edge to scroll.
+  Press Esc or release outside the sidebar to cancel.
+• Click a heading to collapse it. Drag it to move the whole group. Its + opens a tab inside.
+  Use the heading's ••• to rename, recolor, save a copy, ungroup or close the group.
+  Ungroup keeps every tab open. Ctrl+T opens an ungrouped tab.
+• Ctrl+G opens the group switcher. Ctrl+S saves the group's web addresses. Open Saved
+  groups for a copy. Click Personal or press Ctrl+Shift+J to manage Spaces. Each remembers
+  its groups, selection and split. Regular Spaces share sign-in data.
 • Use the split button beside New tab or press Ctrl+Shift+D. Pick Add right or Add below and
   choose an existing tab or New pane. Drag dividers to resize up to four panes. The pane's ×
   keeps its tab open. Exit split returns to one page. On restart, Sable restores addresses
@@ -129,6 +147,9 @@ Everyday controls
   Auto caps the Play process group at 75% foreground, 25% background and 10% in AFK or
   Pause. Manual choices are 75%, 50%, 25% and Off. GPU and memory stay shared. A hidden
   or paused game can disconnect. Ctrl+Shift+A toggles AFK.
+• Keep screen on is enabled by default for visible games in Focus. Minimize or hide the
+  game, enter AFK or Pause, or leave Play to release the request. The profile controls
+  and Settings → Play window can turn it off. Manual sleep and the power plan stay intact.
 • Choose Focus → AFK timer in Play or use the stopwatch on the top strip or in a split.
   Choose 5m, 15m, 30m or 1h, or use + / − for hours, minutes and seconds. Start AFK
   hides the game immediately. When time runs out, Focus resumes and the alert plays.

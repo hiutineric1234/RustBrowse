@@ -29,6 +29,7 @@ impl Tab {
             last_in_space: false,
             ticket: 0,
             opener: None,
+            return_to: None,
             title: "New tab".into(),
             url: String::new(),
             engine: None,
@@ -269,8 +270,7 @@ impl App {
         }
         self.set_full(false);
         self.select_in_split(i);
-        if self.current().space != self.tabs[i].space || self.current().group != self.tabs[i].group
-        {
+        if self.current().space != self.tabs[i].space {
             self.first = 0;
         }
         self.sel = i;
@@ -303,10 +303,14 @@ impl App {
         self.layout();
     }
     pub(super) fn new_tab(&mut self) {
-        let group = self.current().group.clone();
+        self.new_tab_in_group(session::DEFAULT.into());
+    }
+    pub(super) fn new_tab_in_group(&mut self, group: String) {
+        self.expand_group(&group);
         self.tabs.push(Tab {
             group,
             space: self.current().space,
+            return_to: Some(self.current().id),
             ..Tab::home()
         });
         self.select(self.tabs.len() - 1);
@@ -319,9 +323,11 @@ impl App {
             self.do_action(Action::EndPrivate);
             return;
         }
+        self.cancel_rail_drag();
         let space = self.current().space;
         let previous = self.current().group.clone();
         let opener = self.tabs[i].opener;
+        let return_to = self.tabs[i].return_to;
         let pane_sibling = self
             .splits
             .get(&space)
@@ -343,10 +349,18 @@ impl App {
             self.layout();
             return;
         }
+        // Prefer another visible pane, then the opening tab, even if it
+        // belongs to a different group. Never wake a parked game on close.
+        let available = |t: &Tab| t.space == space && t.parked.is_none() && !t.held_for_game;
+        let by_id = |id| self.tabs.iter().position(|t| t.id == id && available(t));
         let next = pane_sibling
-            .and_then(|id| self.tabs.iter().position(|t| t.id == id))
-            .or_else(|| opener.and_then(|source| self.tab_index(source)))
-            .filter(|&j| self.tabs[j].space == space)
+            .and_then(by_id)
+            .or_else(|| {
+                opener
+                    .and_then(|source| self.tab_index(source))
+                    .filter(|&j| available(&self.tabs[j]))
+            })
+            .or_else(|| return_to.and_then(by_id))
             .unwrap_or_else(|| self.sibling_or_home(space, &previous, i));
         self.sel = next;
         self.select(next);

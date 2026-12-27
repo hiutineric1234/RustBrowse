@@ -18,6 +18,7 @@ struct Status {
     borderless: bool,
     dock: bool,
     hidden: bool,
+    screen: bool,
     running: bool,
     paused: bool,
     afk: bool,
@@ -93,6 +94,7 @@ pub fn sample(a: &App, phase: u32) {
         borderless: a.fullscreen.as_ref().is_some_and(|s| s.borderless),
         dock: a.game.docked(),
         hidden: a.minimized,
+        screen: a.display.held(),
         running: page.check_bounds(b) && page.check_profile(true, false, false, false),
         paused: page.check_profile(false, true, true, true),
         afk: page.check_profile(false, true, true, false),
@@ -205,7 +207,7 @@ impl Probe {
             }
             331 | 332 => return,
             350 if a.game.peer.is_none() && !a.game.paired => {
-                event(Action::Select(1));
+                event(Action::Select(a.tabs[1].id));
                 self.advance(351, "Return to the original paused page");
                 return;
             }
@@ -288,6 +290,8 @@ impl Probe {
                 if a.isolated
                     || a.game_job.is_some()
                     || a.player.is_some()
+                    || !status.screen
+                    || a.display.held()
                     || status.processes.len() < 3
                     || status.processes.iter().any(|p| ids.contains(p))
                     || status.members != status.processes.len()
@@ -415,11 +419,17 @@ impl Probe {
             {
                 self.click_game(a, &status, 9, 370, "Start timed AFK in the split");
             }
-            370 if status.afk && status.timer_running && status.job == Some(10) && normal() => {
+            370 if status.afk
+                && !status.screen
+                && status.timer_running
+                && status.job == Some(10)
+                && normal() =>
+            {
                 event(Action::Focus);
                 self.advance(371, "Focus the browser address while waiting for the game");
             }
             371 if status.running
+                && status.screen
                 && status.dock
                 && !status.timer_running
                 && status.cues == 1
@@ -507,7 +517,30 @@ impl Probe {
             354 if a
                 .settings
                 .as_ref()
-                .is_some_and(|w| w.play.cpu == player::Budget::Half) =>
+                .is_some_and(|w| w.play.cpu == player::Budget::Half && w.play.keep_screen_on)
+                && status.screen =>
+            {
+                if self.click_setting(a, Action::KeepScreenOn) {
+                    self.advance(
+                        380,
+                        "Allow idle sleep from the regular browser's Play settings",
+                    );
+                }
+            }
+            380 if !status.screen
+                && status.running
+                && normal()
+                && a.settings.as_ref().is_some_and(|w| !w.play.keep_screen_on) =>
+            {
+                if self.click_setting(a, Action::KeepScreenOn) {
+                    self.advance(381, "Keep the docked game awake without reloading it");
+                }
+            }
+            381 if status.screen
+                && status.running
+                && normal()
+                && status.ticket == self.baseline
+                && a.settings.as_ref().is_some_and(|w| w.play.keep_screen_on) =>
             {
                 if self.click_setting(a, Action::GameCpu) {
                     self.advance(355, "Choose 25% while the game stays docked");
@@ -532,7 +565,12 @@ impl Probe {
                 event(Action::Borderless);
                 self.advance(358, "Expand the right pane with F10");
             }
-            358 if status.hidden && status.dock && a.fullscreen.is_some() && normal() => {
+            358 if status.hidden
+                && !status.screen
+                && status.dock
+                && a.fullscreen.is_some()
+                && normal() =>
+            {
                 event(Action::Borderless);
                 self.advance(359, "F10 restores both views");
             }

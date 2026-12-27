@@ -15,14 +15,18 @@ use windows::Win32::Graphics::Dwm::*;
 
 mod child;
 mod confirmation;
+pub(crate) mod drag;
 mod extensions;
 pub mod game;
+mod groups;
 mod home;
 mod navigation;
 mod organize;
 pub use organize::Organize;
 mod panes;
+mod persistence;
 mod playback;
+pub(crate) mod rail;
 
 pub const TOP: i32 = 48;
 pub const HEADER: i32 = 99;
@@ -56,6 +60,8 @@ pub enum Panel {
     Install(String),
     RemoveExt(String),
     Groups(bool),
+    TabGroups,
+    EditGroup(Option<String>),
     Spaces,
     Split,
     EditSpace(Option<u32>),
@@ -93,6 +99,7 @@ pub enum Action {
     AfkSound,
     AfkTrigger,
     AutoFull,
+    KeepScreenOn,
     GameCpu,
     Archive(usize),
     Import,
@@ -125,9 +132,9 @@ pub enum Action {
     ChangeExt(String),
     MoveGroup(String),
     OpenGroup(usize),
-    Close(usize),
+    Close(u64),
     CloseCurrent,
-    Select(usize),
+    Select(u64),
     Cycle(bool),
     Focus,
     PlaceEdit(bool),
@@ -217,6 +224,8 @@ pub enum Event {
     Preference(Action),
     PageFocus(u64),
     BrowserFocus,
+    SystemSleep(bool),
+    WindowVisibility,
     RailPeek(bool),
     SplitChanged,
     Title(u64, String),
@@ -245,6 +254,9 @@ pub struct Tab {
     servo_fallback: bool,
     pub ticket: u64,
     pub opener: Option<u64>,
+    // Session-local tab ID, independent of the live renderer's opener ticket.
+    // Keep it through navigation and engine changes, never across a restart.
+    pub return_to: Option<u64>,
     pub title: String,
     pub url: String,
     pub engine: Option<Engine>,
@@ -282,6 +294,7 @@ pub struct App {
     pub game: game::Bridge,
     pub private: bool,
     pub music: music::Music,
+    pub display: player::Display,
     pub timer_voice: player::Voice,
     timer_display: Option<u32>,
     pub timer_badge_until: Option<Instant>,
@@ -305,14 +318,15 @@ pub struct App {
     pub settings: Option<settings::Window>,
     vault_ticket: u64,
     pub extension_selected: Option<String>,
-    pub saved: Vec<Snapshot>,
+    store: persistence::Store,
     pub spaces: Vec<session::Space>,
+    pub group_styles: Vec<session::GroupStyle>,
     pub splits: split::Layouts,
     pub split_axis: split::Axis,
     pub drag: Option<split::Drag>,
+    pub tab_drag: Option<drag::RailDrag>,
     pub organizing_tab: Option<u64>,
     pub pending_color: u8,
-    pub previous: Session,
     pub tabs: Vec<Tab>,
     pub sel: usize,
     pub first: usize,
@@ -337,7 +351,6 @@ pub struct App {
     pub video: bool,
     pub next_tick: u32,
     pending_save: Option<Instant>,
-    groups_staged: bool,
     servo_failed: std::collections::HashSet<String>,
     #[cfg(debug_assertions)]
     pub probe: Option<crate::probe::Probe>,
@@ -410,6 +423,7 @@ impl App {
             },
             private,
             music: Default::default(),
+            display: Default::default(),
             timer_voice: Default::default(),
             timer_display: None,
             timer_badge_until: None,
@@ -432,8 +446,8 @@ impl App {
             settings: None,
             vault_ticket: 0,
             extension_selected: None,
-            saved: previous.saved.clone(),
             spaces: previous.spaces.clone(),
+            group_styles: previous.group_styles.clone(),
             splits: if play || private {
                 Default::default()
             } else {
@@ -441,9 +455,10 @@ impl App {
             },
             split_axis: Default::default(),
             drag: None,
+            tab_drag: None,
             organizing_tab: None,
             pending_color: 0,
-            previous,
+            store: persistence::Store::new(previous),
             tabs,
             sel,
             first: 0,
@@ -468,70 +483,10 @@ impl App {
             video: false,
             next_tick: 0,
             pending_save: None,
-            groups_staged: false,
             servo_failed: Default::default(),
             #[cfg(debug_assertions)]
             probe: None,
         })
-    }
-    pub fn groups(&self) -> Vec<String> {
-        let mut groups = Vec::new();
-        for tab in &self.tabs {
-            if tab.space == self.current().space && !groups.contains(&tab.group) {
-                groups.push(tab.group.clone());
-            }
-        }
-        groups
-    }
-    pub fn group_tabs(&self) -> Vec<usize> {
-        let mut indices: Vec<_> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.space == self.current().space && t.group == self.current().group)
-            .map(|(i, _)| i)
-            .collect();
-        indices.sort_by_key(|&i| !self.tabs[i].pinned);
-        indices
-    }
-    fn session(&self) -> Session {
-        // Play keeps clicked links and sign-in flows in a transient stack.
-        // Its next launch should restore the original game alone.
-        if self.isolated {
-            return Session {
-                open: vec![Link::from_tab(&self.tabs[0])],
-                ..Session::default()
-            };
-        }
-        Session {
-            open: self.tabs.iter().map(Link::from_tab).collect(),
-            active: self.sel,
-            spaces: self.spaces.clone(),
-            layouts: panes::save(&self.splits, &self.tabs),
-            saved: self.saved.clone(),
-        }
-    }
-    fn store_tabs(&mut self) {
-        self.pending_save = None;
-        if self.private {
-            return;
-        }
-        let session = self.session();
-        if session == self.previous && !self.groups_staged {
-            return;
-        }
-        match session.write(&self.base.join("Session.json")) {
-            Ok(()) => {
-                self.previous = session;
-                if self.groups_staged {
-                    self.groups_staged = false;
-                    if std::fs::remove_file(self.base.join(session::PENDING)).is_err() {
-                        self.notice("Could not clear the import recovery file.");
-                    }
-                }
-            }
-            Err(e) => self.notice(format!("Tabs were not saved. {e}")),
-        }
     }
     pub fn archive_field(&self) -> Area {
         let width = (self.w - 80).min(728);
@@ -697,6 +652,9 @@ impl App {
                 self.w = (r.right as f32 / self.scale).round() as i32;
                 self.h = (r.bottom as f32 / self.scale).round() as i32;
             }
+            if self.minimized {
+                self.cancel_rail_drag();
+            }
             self.update_playback(Instant::now());
             self.apply_game_budget();
             self.trim_splits();
@@ -828,6 +786,7 @@ impl App {
                     s.position(bounds, visible);
                 }
             }
+            self.update_display_request();
             self.place_game(split.as_ref(), show);
             self.position_popup();
             self.update_full_exit();
@@ -865,6 +824,7 @@ impl App {
         edit::colors(self.edit, self.prefs.oled);
     }
     pub(crate) fn set_panel(&mut self, p: Panel) {
+        self.cancel_rail_drag();
         if matches!(self.panel, Panel::AfkTimer(_)) {
             self.timer_voice.stop_preview();
         }
@@ -920,13 +880,18 @@ impl App {
         } else if self.organizing_tab.is_none() {
             self.organizing_tab = Some(self.current().id);
         }
+        if let Panel::EditGroup(name) = &p {
+            self.pending_color = name
+                .as_ref()
+                .map_or_else(|| self.next_group_color(), |n| self.group_style(n).color);
+        }
         if let Panel::EditSpace(id) = &p {
             self.pending_color = self
                 .spaces
                 .iter()
                 .find(|s| Some(s.id) == *id)
                 .map(|s| s.color)
-                .unwrap_or(self.spaces.len() as u8 % 6);
+                .unwrap_or(self.spaces.len() as u8 % session::PALETTE_SIZE);
         }
         self.panel = p;
         self.scroll = 0;
@@ -1065,6 +1030,12 @@ impl App {
         }
     }
     pub fn do_action(&mut self, a: Action) {
+        if self.tab_drag.is_some() && !matches!(a, Action::ScrollRail(_)) {
+            self.cancel_rail_drag();
+            if a == Action::ExitPanel {
+                return;
+            }
+        }
         if self.private && !a.in_private() {
             self.notice("This feature is available in a regular window.");
             self.refresh();
@@ -1156,6 +1127,7 @@ impl App {
                 | Action::AfkSound
                 | Action::AfkTrigger
                 | Action::AutoFull
+                | Action::KeepScreenOn
                 | Action::Borderless
                 | Action::GameCpu
                 | Action::ExitPanel
@@ -1214,7 +1186,11 @@ impl App {
             }
             Action::SetProfile(profile) => self.set_profile(profile),
             Action::Timer(command) => self.timer_command(command),
-            Action::AfkSound | Action::AfkTrigger | Action::AutoFull | Action::GameCpu => {
+            Action::AfkSound
+            | Action::AfkTrigger
+            | Action::AutoFull
+            | Action::KeepScreenOn
+            | Action::GameCpu => {
                 if a == Action::GameCpu && self.game_job.is_none() {
                     self.notice("Windows CPU control is unavailable for this window.");
                     self.refresh();
@@ -1369,7 +1345,7 @@ impl App {
                 self.first = self
                     .first
                     .saturating_add_signed(delta as isize)
-                    .min(self.group_tabs().len().saturating_sub(self.rail_slots()));
+                    .min(self.rail().rows.len().saturating_sub(self.rail_slots()));
             }
             Action::SetSearch(engine) => {
                 self.prefs.search = engine;
@@ -1388,19 +1364,23 @@ impl App {
             Action::NewGroup => self.create_group(),
             Action::SaveGroup => self.save_group(),
             Action::MoveGroup(group) => {
-                if self.groups().contains(&group) {
+                if group == session::DEFAULT || self.groups().contains(&group) {
                     self.move_group(group);
                 }
             }
             Action::OpenGroup(i) => self.open_saved_group(i),
-            Action::Select(i) => self.select(i),
-            Action::Close(i) => self.close_tab(i),
-            Action::CloseCurrent => self.close_tab(self.sel),
-            Action::Cycle(forward) => {
-                let v = self.group_tabs();
-                let i = v.iter().position(|p| *p == self.sel).unwrap_or(0);
-                self.select(v[(i + if forward { 1 } else { v.len() - 1 }) % v.len()]);
+            Action::Select(id) => {
+                if let Some(i) = self.rail_index(id) {
+                    self.select(i);
+                }
             }
+            Action::Close(id) => {
+                if let Some(i) = self.rail_index(id) {
+                    self.close_tab(i);
+                }
+            }
+            Action::CloseCurrent => self.close_tab(self.sel),
+            Action::Cycle(forward) => self.cycle_tab(forward),
             Action::Go(url) => {
                 if matches!(self.panel, Panel::Library(_) | Panel::Archive) && !self.home() {
                     self.new_tab();
@@ -1627,8 +1607,8 @@ impl App {
                     Panel::Sites => self.prefs.sites.len(),
                     Panel::Split => self.split_candidates().len(),
                     Panel::Spaces => self.spaces.len(),
-                    Panel::Groups(true) => self.saved.len(),
-                    Panel::Groups(false) => self.groups().len(),
+                    Panel::Groups(true) => self.saved().len(),
+                    Panel::Groups(false) | Panel::TabGroups => self.group_choices().len(),
                     _ => self
                         .library
                         .lock()
@@ -1667,6 +1647,7 @@ impl App {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        self.update_rail_drag(now);
         self.poll_game(now);
         if self.music.playing() {
             if let Err(e) = self.music.tick() {
@@ -1823,6 +1804,9 @@ impl App {
             want(ms);
         }
         let now = Instant::now();
+        if let Some(ms) = self.scroll_delay(now) {
+            want(ms);
+        }
         if let Some(timer) = self.player.as_ref().and_then(|p| p.countdown) {
             want(timer.wake_ms(now, !self.minimized && self.panel == Panel::Page));
         }
@@ -1899,40 +1883,7 @@ impl App {
                     | Event::Failed(_)
                     | Event::Exited(_)
             );
-        let persist = (self.player.is_some()
-            && !self.isolated
-            && matches!(&event, Event::Action(a) if !matches!(a, Action::Timer(_))))
-            || matches!(
-                &event,
-                Event::WindowClosed(_)
-                    | Event::Restore
-                    | Event::SplitChanged
-                    | Event::Action(
-                        Action::Play
-                            | Action::New
-                            | Action::Organize(_)
-                            | Action::Split(_)
-                            | Action::NewGroup
-                            | Action::Close(_)
-                            | Action::CloseCurrent
-                            | Action::Select(_)
-                            | Action::Cycle(_)
-                            | Action::OpenGroup(_)
-                            | Action::OpenExtensionLink(_)
-                            | Action::SaveGroup
-                            | Action::MoveGroup(_)
-                            | Action::Go(_)
-                            | Action::Home
-                            | Action::Apply
-                            | Action::Focus
-                            | Action::PlaceEdit(_)
-                            | Action::Submit
-                            | Action::TabEngine(_)
-                            | Action::TryEngine
-                            | Action::Mode(_)
-                            | Action::Reload
-                    )
-            );
+        let persist = event.affects_session(self.player.is_some() && !self.isolated);
         match event {
             #[cfg(debug_assertions)]
             Event::GameSample(phase) if self.game.test && self.isolated && self.probe.is_none() => {
@@ -1943,6 +1894,7 @@ impl App {
             Event::Game(signal, other) => self.game_signal(signal, other),
             Event::SplitChanged => {}
             Event::Preference(action) => self.setting_action(action),
+            Event::RailPeek(_) if self.tab_drag.is_some() => {}
             Event::RailPeek(open) => {
                 let open = open
                     && self.prefs.hover_tabs
@@ -2068,6 +2020,9 @@ impl App {
             Event::Activate(yes) => {
                 self.active = yes;
                 self.activate_game(yes);
+                if !yes {
+                    self.cancel_rail_drag();
+                }
                 if !yes && self.peek_rail {
                     self.peek_rail = false;
                     self.position_popup();
@@ -2077,6 +2032,13 @@ impl App {
                     self.layout();
                 } else {
                     self.refresh();
+                }
+            }
+            Event::WindowVisibility => self.update_display_request(),
+            Event::SystemSleep(sleeping) => {
+                self.display.suspend(sleeping);
+                if !sleeping {
+                    self.update_display_request();
                 }
             }
             Event::Layout => self.layout(),
@@ -2211,13 +2173,7 @@ impl App {
                         // Coalesce frequent title updates on streaming and messaging sites.
                         self.pending_save
                             .get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
-                        if self.tabs[i].space == self.current().space
-                            && (self.tabs[i].group == self.current().group
-                                || self.splitting()
-                                    && self.split_tree().is_some_and(|tree| {
-                                        tree.contains(split::Pane::Tab(self.tabs[i].id))
-                                    }))
-                        {
+                        if self.tabs[i].space == self.current().space {
                             self.refresh();
                         }
                     }

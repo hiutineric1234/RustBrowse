@@ -253,14 +253,14 @@ impl Probe {
                     );
                     return;
                 }
-                post(a.hwnd, Event::Action(Action::Select(0)));
+                post(a.hwnd, Event::Action(Action::Select(a.tabs[0].id)));
                 self.advance(
                     244,
                     "Same host in Chromium and Servo, only second tab saved a choice",
                 );
             }
             244 if a.current().ticket == self.ticket && a.tabs[1].live() => {
-                post(a.hwnd, Event::Action(Action::Select(1)));
+                post(a.hwnd, Event::Action(Action::Select(a.tabs[1].id)));
                 post(a.hwnd, Event::Action(Action::Show(Panel::Engines)));
                 self.advance(246, "Open the engine popup over the Servo view");
             }

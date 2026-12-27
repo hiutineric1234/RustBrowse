@@ -38,15 +38,11 @@ impl App {
                 }
             }
             Panel::Preview => {
-                let existing = self.saved.len();
-                let applied = self.archive.apply(
+                let applied = self.store.apply_import(
                     &self.base,
+                    &mut self.archive,
                     &mut self.library.lock().unwrap(),
-                    &mut self.saved,
                 );
-                if self.saved.len() > existing {
-                    self.groups_staged = true;
-                }
                 match applied {
                     Ok(summary) => {
                         self.archive = Default::default();
@@ -91,9 +87,7 @@ impl App {
             Panel::CloseGroup(g) => self.close_group(&g),
             Panel::RemoveSpace(id) => self.remove_space(id),
             Panel::DeleteSaved(i) => {
-                if i < self.saved.len() {
-                    self.saved.remove(i);
-                }
+                self.store.remove(i);
                 self.set_panel(Panel::Groups(true));
             }
             Panel::Confirm(mode) => self.route_change(mode, None),

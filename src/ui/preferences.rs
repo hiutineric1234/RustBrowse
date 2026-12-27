@@ -221,6 +221,12 @@ impl App {
                     on(win.play.fullscreen_on_start),
                     A::AutoFull,
                 ),
+                (
+                    "Keep screen on",
+                    "Prevent idle sleep while a Focus game is visible.",
+                    on(win.play.keep_screen_on),
+                    A::KeepScreenOn,
+                ),
             ],
             Section::Data => vec![
                 (
@@ -253,9 +259,14 @@ impl App {
         if win.section == Section::Play {
             self.timer_button(p, bx(x + w - 139, 17, 139, 36));
         }
-        if win.section == Section::Play && r.h >= 475 {
+        let step = if win.section == Section::Play {
+            ((r.h - 98) / 5).clamp(61, 81)
+        } else {
+            84
+        };
+        if win.section == Section::Play && r.h >= y + 5 * step + 44 {
             p.text(
-                bx(x, 419, w, 35),
+                bx(x, y + 5 * step, w, 35),
                 "Applies to the separate Play window, including Play in a split.",
                 13,
                 false,
@@ -264,10 +275,10 @@ impl App {
             );
         }
         for (title, desc, label, a) in rows {
-            let rect = bx(x, y, w, 72);
+            let rect = bx(x, y, w, (step - 6).min(72));
             p.glass(rect, 12, CARD);
             p.text(
-                bx(x + 16, y + 9, w - 159, 25),
+                bx(x + 16, rect.cy() - 26, w - 159, 25),
                 title,
                 15,
                 true,
@@ -275,7 +286,7 @@ impl App {
                 false,
             );
             p.text(
-                bx(x + 16, y + 35, w - 154, 24),
+                bx(x + 16, rect.cy() - 1, w - 154, 24),
                 desc,
                 13,
                 false,
@@ -286,12 +297,12 @@ impl App {
             let button = if a == A::AfkTrigger { 134 } else { 111 };
             self.btn(
                 p,
-                bx(x + w - button - 15, y + 17, button, 38),
+                bx(x + w - button - 15, rect.cy() - 19, button, 38),
                 label,
                 a,
                 kind,
             );
-            y += 84;
+            y += step;
         }
     }
     fn preferences_list(&mut self, p: &mut Canvas, win: &mut Window, r: Area) {

@@ -17,6 +17,15 @@ if (Get-ChildItem -Path "test-results/profile-$incognito/incognito-*" -Directory
 & ./target/debug/sable.exe --sable-probe --windows-only | Out-Null
 if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/windows.log).LastWriteTime -lt $start -or (Get-Content test-results/windows.log -Tail 1) -notlike '* PASS'){Get-Content test-results/windows.log; throw 'Browser popup or long redirect test failed'}
 Get-Content test-results/windows.log
+& ./target/debug/sable.exe --sable-probe --groups-only | Out-Null
+if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/groups.log).LastWriteTime -lt $start -or (Get-Content test-results/groups.log -Tail 1) -notlike '* PASS'){Get-Content test-results/groups.log; throw 'Tab grouping or drag failed'}
+Get-Content test-results/groups.log
+Copy-Item -LiteralPath test-results/groups.log -Destination test-results/groups-actions.log -Force
+$groupProfile=[uint64](Get-Content test-results/test-profile.txt -Raw)
+$groupReopen=[DateTime]::Now
+& ./target/debug/sable.exe "--sable-resume=$groupProfile" --groups-only | Out-Null
+if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/groups.log).LastWriteTime -lt $groupReopen -or (Get-Content test-results/groups.log -Tail 1) -notlike '* PASS'){Get-Content test-results/groups.log; throw 'Group restart failed'}
+Get-Content test-results/groups.log
 & ./target/debug/sable.exe --sable-probe --panes-only --save-panes | Out-Null
 if ($LASTEXITCODE -ne 0 -or (Get-Item test-results/panes.log).LastWriteTime -lt $start -or (Get-Content test-results/panes.log -Tail 1) -notlike '* PASS'){Get-Content test-results/panes.log; throw 'Split setup failed'}
 Get-Content test-results/panes.log

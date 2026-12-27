@@ -286,7 +286,11 @@ impl App {
                 w.navigate(section);
                 w.refresh_play(&self.base);
             }
-            Action::AfkSound | Action::AfkTrigger | Action::AutoFull | Action::GameCpu
+            Action::AfkSound
+            | Action::AfkTrigger
+            | Action::AutoFull
+            | Action::KeepScreenOn
+            | Action::GameCpu
                 if w.section == Section::Play =>
             {
                 let base = self.base.join("Play");

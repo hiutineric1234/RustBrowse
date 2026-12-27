@@ -251,7 +251,7 @@ impl App {
             let hit = self.target(groups, Action::Show(Panel::Groups(false)));
             let surface = if hit {
                 HOT
-            } else if matches!(self.panel, Panel::Groups(_)) {
+            } else if self.panel.organizer() {
                 TINT
             } else {
                 base
@@ -262,7 +262,11 @@ impl App {
             p.logo(27, 24, 10, surface, MINT);
             p.text(
                 bx(46, 7, 63, 34),
-                &self.current().group,
+                if self.current().group == crate::session::DEFAULT {
+                    "Groups"
+                } else {
+                    &self.current().group
+                },
                 14,
                 true,
                 fg,
@@ -1427,6 +1431,7 @@ impl App {
         let mute = player.options.mute;
         let auto = player.options.trigger.name();
         let full_start = player.options.fullscreen_on_start;
+        let keep_on = player.options.keep_screen_on;
         let cpu = if self.game_job.is_some() {
             player.options.cpu.label()
         } else {
@@ -1539,29 +1544,35 @@ impl App {
             Action::AfkTrigger,
             0,
         );
+        let cols = if self.isolated { 3 } else { 2 };
+        let unit = (w + 10) / cols;
+        let on = |v| if v { "On" } else { "Off" };
         self.btn(
             p,
-            bx(x, y + 331, if self.isolated { w / 2 - 5 } else { w }, 43),
-            if full_start {
-                "Start in full screen    ·    On"
-            } else {
-                "Start in full screen    ·    Off"
-            },
+            bx(x, y + 331, unit - 10, 43),
+            &format!("Start full screen  ·  {}", on(full_start)),
             Action::AutoFull,
             if full_start { 2 } else { 0 },
+        );
+        self.btn(
+            p,
+            bx(x + unit, y + 331, unit - 10, 43),
+            &format!("Keep screen on  ·  {}", on(keep_on)),
+            Action::KeepScreenOn,
+            if keep_on { 2 } else { 0 },
         );
         if self.isolated {
             self.btn(
                 p,
-                bx(x + w / 2 + 5, y + 331, w / 2 - 5, 43),
-                &format!("Game CPU limit    ·    {cpu}"),
+                bx(x + unit * 2, y + 331, w - unit * 2, 43),
+                &format!("CPU limit  ·  {cpu}"),
                 Action::GameCpu,
                 2,
             );
         }
         p.text(
             bx(x, y + 382, w, 26),
-            "Auto AFK returns to Focus when you come back. Manual choices stay in effect.",
+            "Keep screen on applies to visible games in Focus. AFK and Pause release it.",
             13,
             false,
             SOFT,

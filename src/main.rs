@@ -312,12 +312,10 @@ fn init() -> Result<(), String> {
                 }
                 let action = match key {
                     13 if form => DATA.with(|d| {
-                        d.borrow().as_ref().map(|a| {
-                            if a.panel == Panel::Groups(false) {
-                                Action::NewGroup
-                            } else {
-                                Action::Organize(state::Organize::SaveSpace)
-                            }
+                        d.borrow().as_ref().map(|a| match a.panel {
+                            Panel::EditSpace(_) => Action::Organize(state::Organize::SaveSpace),
+                            Panel::EditGroup(_) => Action::Organize(state::Organize::CommitGroup),
+                            _ => Action::NewGroup,
                         })
                     }),
                     13 if msg.hwnd == edit => Some(Action::Submit),
@@ -368,6 +366,24 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_SIZE => {
             post(hwnd, Event::Layout);
             return LRESULT(0);
+        }
+        WM_WINDOWPOSCHANGED if lp.0 != 0 => {
+            // The shell can hide or show an HWND without changing its size.
+            // Keep DefWindowProc's normal WM_SIZE/WM_MOVE processing below.
+            let change = &*(lp.0 as *const WINDOWPOS);
+            if change.flags.0 & (SWP_HIDEWINDOW | SWP_SHOWWINDOW).0 != 0 {
+                post(hwnd, Event::WindowVisibility);
+            }
+        }
+        WM_POWERBROADCAST => {
+            match wp.0 as u32 {
+                PBT_APMSUSPEND => post(hwnd, Event::SystemSleep(true)),
+                PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL => {
+                    post(hwnd, Event::SystemSleep(false))
+                }
+                _ => {}
+            }
+            return LRESULT(1);
         }
         WM_ACTIVATE => {
             post(hwnd, Event::Activate(wp.0 & 0xffff != 0));
@@ -494,6 +510,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             DATA.with(|d| {
                 if let Ok(mut data) = d.try_borrow_mut() {
                     if let Some(a) = data.as_mut() {
+                        a.cancel_rail_drag();
                         if a.drag.take().is_some() {
                             post(hwnd, Event::SplitChanged);
                         }
@@ -515,6 +532,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         Panel::Library(_)
                             | Panel::Spaces
                             | Panel::Groups(_)
+                            | Panel::TabGroups
                             | Panel::Extensions
                             | Panel::Category(_)
                             | Panel::Sites
@@ -543,6 +561,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 let x = (lp.0 as i16 as f32 / a.scale) as i32;
                 let y = ((lp.0 >> 16) as i16 as f32 / a.scale) as i32;
+                let hit = if msg == WM_MOUSELEAVE {
+                    None
+                } else {
+                    a.hits
+                        .iter()
+                        .rev()
+                        .find(|(r, _)| r.has(x, y))
+                        .map(|(_, action)| action.clone())
+                };
+                if a.tab_drag.is_some()
+                    || matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONUP)
+                {
+                    let rail = paint::bx(0, a.header(), a.rail_width(), a.h - a.header());
+                    if a.rail_input(hwnd, msg, (x, y), rail, hit.as_ref()) {
+                        return;
+                    }
+                }
                 if a.divider_input(msg, x, y) {
                     return;
                 }
@@ -556,15 +591,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         post(hwnd, Event::RailPeek(peek));
                     }
                 }
-                let hit = if msg == WM_MOUSELEAVE {
-                    None
-                } else {
-                    a.hits
-                        .iter()
-                        .rev()
-                        .find(|(r, _)| r.has(x, y))
-                        .map(|(_, action)| action.clone())
-                };
                 if msg == WM_MOUSEMOVE {
                     let mut t = TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -593,19 +619,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 if msg == WM_LBUTTONUP && a.pressed.take() == hit {
                     if let Some(c) = hit {
                         post(hwnd, Event::Action(c));
-                    }
-                } else if msg == WM_RBUTTONUP {
-                    if let Some(Action::Select(i) | Action::Close(i)) = hit {
-                        if let Some(t) = a.tabs.get(i).filter(|_| !a.private) {
-                            post(
-                                hwnd,
-                                Event::Action(Action::Organize(state::Organize::Tab(t.id))),
-                            );
-                        }
-                    }
-                } else if msg == WM_MBUTTONUP {
-                    if let Some(Action::Select(i) | Action::Close(i)) = hit {
-                        post(hwnd, Event::Action(Action::Close(i)));
                     }
                 }
             });

@@ -7,6 +7,40 @@ use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path};
 
 pub const DEFAULT: &str = "Main";
+/// `Main` is the legacy label for loose tabs. Only named groups have a
+/// header. Styles are per space, so the same name can be used independently.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct GroupStyle {
+    pub space: u32,
+    pub name: String,
+    pub color: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collapsed: bool,
+}
+// Keep serialized indices stable when adding swatches.
+pub const GROUP_COLORS: [&str; 9] = [
+    "green", "blue", "purple", "pink", "orange", "yellow", "grey", "red", "cyan",
+];
+pub const PALETTE_SIZE: u8 = GROUP_COLORS.len() as u8;
+
+impl GroupStyle {
+    pub fn default_color(name: &str) -> u8 {
+        // Give legacy groups a stable accent even when their order changes.
+        let seed = name
+            .chars()
+            .fold(0u32, |n, c| n.wrapping_mul(31).wrapping_add(c as u32));
+        (seed % PALETTE_SIZE as u32) as u8
+    }
+    pub fn initial(space: u32, name: &str) -> Self {
+        Self {
+            space,
+            name: name.into(),
+            color: Self::default_color(name),
+            collapsed: false,
+        }
+    }
+}
+
 /// Space IDs are stable across renames. Older sessions belong to space 0.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Space {
@@ -62,11 +96,15 @@ impl Link {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
     pub tabs: Vec<Link>,
     pub active: usize,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Session {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_styles: Vec<GroupStyle>,
     #[serde(default = "Space::initial")]
     pub spaces: Vec<Space>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -79,6 +117,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             spaces: Space::initial(),
+            group_styles: vec![],
             layouts: Default::default(),
             open: vec![],
             active: 0,
@@ -97,13 +136,21 @@ pub fn group_name(raw: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 pub fn distinct(used: &[String], name: &str) -> String {
-    if !used.iter().any(|n| n == name) {
+    unique_name(name, |s| used.iter().any(|n| n == s))
+}
+pub fn reserve_name(used: &mut std::collections::HashSet<String>, name: &str) -> String {
+    let name = unique_name(name, |s| used.contains(s));
+    used.insert(name.clone());
+    name
+}
+fn unique_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
         return name.to_string();
     }
     let prefix = name.chars().take(26).collect::<String>();
     for i in 2usize.. {
         let candidate = format!("{prefix} ({i})");
-        if !used.contains(&candidate) {
+        if !taken(&candidate) {
             return candidate;
         }
     }
@@ -223,9 +270,21 @@ impl Session {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e.to_string()),
         };
-        let s: Session = serde_json::from_slice(&bytes)
+        let mut s: Session = serde_json::from_slice(&bytes)
             .map_err(|_| "Cannot read Session.json. Your saved tabs have been preserved.")?;
         s.validate()?;
+        // Styling metadata is optional. An orphan or a repeated style must
+        // never prevent recovery of otherwise valid tabs.
+        let open: std::collections::HashSet<_> = s
+            .open
+            .iter()
+            .filter(|l| l.group != DEFAULT)
+            .map(|l| (l.space, l.group.as_str()))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        s.group_styles.retain(|g| {
+            open.contains(&(g.space, g.name.as_str())) && seen.insert((g.space, g.name.clone()))
+        });
         Ok(s)
     }
     fn validate(&self) -> Result<(), String> {
@@ -280,7 +339,18 @@ impl Session {
                 });
             }
         }
-        (!tabs.is_empty()).then_some(Snapshot { name, tabs, active })
+        let color = (a.group != DEFAULT).then(|| {
+            self.group_styles
+                .iter()
+                .find(|g| g.space == a.space && g.name == a.group)
+                .map_or_else(|| GroupStyle::initial(a.space, &a.group).color, |g| g.color)
+        });
+        (!tabs.is_empty()).then_some(Snapshot {
+            name,
+            color,
+            tabs,
+            active,
+        })
     }
 }
 #[cfg(test)]
@@ -364,11 +434,13 @@ mod tests {
         let base = dir.path();
         let old = Snapshot {
             name: "Group".into(),
+            color: None,
             tabs: vec![link("Main", "https://one.example/")],
             active: 0,
         };
         let imported = Snapshot {
             name: "Group".into(),
+            color: None,
             tabs: vec![link("Main", "https://two.example/")],
             active: 0,
         };
@@ -445,6 +517,31 @@ mod tests {
         s.spaces.push(s.spaces[0].clone());
         assert!(s.validate().is_err());
         assert_eq!(Session::read(&path).unwrap().spaces[1].name, "工作");
+    }
+    #[test]
+    fn old_sessions_and_stale_styles_never_hide_loose_or_unrelated_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Session.json");
+        let mut s = Session {
+            open: vec![link(DEFAULT, ""), link("News", "https://example.org/")],
+            active: 1,
+            ..Default::default()
+        };
+        let mut news = GroupStyle::initial(0, "News");
+        news.collapsed = true;
+        news.color = 4;
+        s.group_styles = vec![
+            news.clone(),
+            GroupStyle::initial(0, "News"),
+            GroupStyle::initial(1, "News"),
+            GroupStyle::initial(0, "Closed"),
+            GroupStyle::initial(0, DEFAULT),
+        ];
+        s.write(&path).unwrap();
+        let clean = Session::read(&path).unwrap();
+        assert_eq!(clean.group_styles, [news]);
+        assert_eq!(clean.open, s.open);
+        assert_eq!(clean.snapshot("Later".into()).unwrap().color, Some(4));
     }
     #[test]
     fn restored_names_are_unique() {

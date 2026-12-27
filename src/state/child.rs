@@ -65,6 +65,7 @@ impl App {
                 return;
             }
         };
+        self.cancel_rail_drag();
         self.tabs.push(Tab {
             group: self.tabs[parent].group.clone(),
             space: self.tabs[parent].space,
@@ -72,6 +73,7 @@ impl App {
             title: "New window".into(),
             ticket: id,
             opener: Some(source),
+            return_to: Some(self.tabs[parent].id),
             page: Some(page),
             engine: Some(Engine::Chromium),
             why: "This tab shares Chromium with the page that opened it.",

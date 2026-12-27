@@ -111,12 +111,21 @@ impl App {
                     on(player.options.fullscreen_on_start),
                     Action::AutoFull,
                 ),
+                (
+                    "Keep screen on",
+                    on(player.options.keep_screen_on),
+                    Action::KeepScreenOn,
+                ),
             ];
-            let rh = ((h - 23) / 2).clamp(42, 74);
-            let start = if h > 276 { mid - rh - 11 } else { y + 7 };
+            let rh = ((h - 26) / 3).clamp(30, 67);
+            let start = if h > 276 {
+                mid - (3 * rh + 14) / 2 + 8
+            } else {
+                y + 6
+            };
             if h > 276 {
                 p.text(
-                    bx(12, start - 58, w - 24, 42),
+                    bx(12, start - 45, w - 24, 42),
                     "Play settings",
                     21,
                     true,
@@ -134,7 +143,7 @@ impl App {
                 let hot = self.target(r, action);
                 p.glass(r, 10, if hot { HOT } else { CARD });
                 p.text(
-                    bx(r.x + 3, r.cy() - 22, r.w - 6, 21),
+                    bx(r.x + 3, r.cy() - 18, r.w - 6, 17),
                     title,
                     12,
                     false,
@@ -142,7 +151,7 @@ impl App {
                     true,
                 );
                 p.text(
-                    bx(r.x + 3, r.cy() - 1, r.w - 6, 24),
+                    bx(r.x + 3, r.cy() - 1, r.w - 6, 20),
                     label,
                     14,
                     true,
@@ -150,12 +159,21 @@ impl App {
                     true,
                 );
             }
-            if h > 276 {
-                self.timer_button(p, bx(w / 2 - 67, start + 2 * rh + 17, 134, 36));
+            let timer = bx(16 + col, start + 2 * (rh + 7), col, rh);
+            if col >= 131 {
+                self.timer_button(p, timer);
+            } else {
+                self.btn(
+                    p,
+                    timer,
+                    "AFK timer",
+                    Action::Timer(crate::player::TimerCommand::Open),
+                    0,
+                );
             }
-            if h > 340 {
+            if h > 316 {
                 p.text(
-                    bx(6, start + 2 * rh + 59, w - 12, 25),
+                    bx(6, start + 3 * rh + 20, w - 12, 25),
                     "CPU limits apply only to Play.",
                     12,
                     false,

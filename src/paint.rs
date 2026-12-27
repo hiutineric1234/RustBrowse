@@ -48,7 +48,7 @@ pub fn color(c: u32) -> COLORREF {
 fn rgb(c: u32) -> u32 {
     0xff000000 | c
 }
-fn mix(a: u32, b: u32, weight: u32) -> u32 {
+pub(crate) fn mix(a: u32, b: u32, weight: u32) -> u32 {
     let blend = |shift: u32| {
         ((((a >> shift) & 255) * (255 - weight) + ((b >> shift) & 255) * weight) / 255) << shift
     };

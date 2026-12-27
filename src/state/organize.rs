@@ -13,6 +13,12 @@ pub enum Organize {
     Color(u8),
     SaveSpace,
     SelectGroup(String),
+    ToggleGroup(String),
+    EditGroup(String),
+    NewTabIn(String),
+    CommitGroup,
+    Ungroup(String),
+    Reorder(rail::Reorder),
 }
 
 impl Panel {
@@ -20,6 +26,8 @@ impl Panel {
         matches!(
             self,
             Self::Groups(_)
+                | Self::TabGroups
+                | Self::EditGroup(_)
                 | Self::CloseGroup(_)
                 | Self::DeleteSaved(_)
                 | Self::Spaces
@@ -28,17 +36,23 @@ impl Panel {
         )
     }
     pub fn has_name_field(&self) -> bool {
-        matches!(self, Self::Groups(false) | Self::EditSpace(_))
+        matches!(
+            self,
+            Self::Groups(false) | Self::TabGroups | Self::EditSpace(_) | Self::EditGroup(_)
+        )
     }
 }
 impl App {
+    pub(super) fn rail_index(&self, id: u64) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|t| t.id == id && t.space == self.current().space)
+    }
     pub fn subject_index(&self) -> Option<usize> {
         let Some(id) = self.organizing_tab else {
             return Some(self.sel);
         };
-        self.tabs
-            .iter()
-            .position(|t| t.id == id && t.space == self.current().space)
+        self.rail_index(id)
     }
     pub fn current_space(&self) -> &Space {
         self.spaces
@@ -59,7 +73,7 @@ impl App {
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.space == space)
+            .filter(|(_, t)| t.space == space && t.parked.is_none() && !t.held_for_game)
             .min_by_key(|(i, t)| (t.group != group, i.abs_diff(index)))
         {
             return i;
@@ -83,23 +97,24 @@ impl App {
                     .map_or("", |s| s.name.as_str()),
                 "Space name",
             ),
+            Panel::EditGroup(ref name) => (name.as_deref().unwrap_or(""), "Group name"),
             _ => ("", "New group name"),
         };
         edit::set(hwnd, value, hint);
-        if matches!(self.panel, Panel::EditSpace(_)) {
+        if matches!(self.panel, Panel::EditSpace(_) | Panel::EditGroup(_)) {
             unsafe {
                 let _ = SetFocus(Some(hwnd));
             }
             edit::select_all(hwnd);
         }
     }
-    fn read_name(&self) -> Option<String> {
+    pub(super) fn read_name(&self) -> Option<String> {
         if !self.panel.has_name_field() {
             return None;
         }
         session::group_name(&edit::submitted_text(self.popup.as_ref()?.entry?)?)
     }
-    fn target_tab(&mut self) -> Option<usize> {
+    pub(super) fn target_tab(&mut self) -> Option<usize> {
         let target = self.subject_index();
         if target.is_none() {
             self.set_panel(Panel::Page);
@@ -111,13 +126,9 @@ impl App {
         use Organize::*;
         match op {
             Tab(id) => {
-                if self
-                    .tabs
-                    .iter()
-                    .any(|t| t.id == id && t.space == self.current().space)
-                {
+                if self.rail_index(id).is_some() {
                     self.organizing_tab = Some(id);
-                    self.set_panel(Panel::Groups(false));
+                    self.set_panel(Panel::TabGroups);
                 }
             }
             Pin => {
@@ -146,6 +157,19 @@ impl App {
                 let name = dest.name.clone();
                 let from = self.tabs[i].space;
                 let group = self.tabs[i].group.clone();
+                // Copy the accent to a newly created destination group. An
+                // existing group in that space keeps its own settings.
+                if group != session::DEFAULT
+                    && !self
+                        .tabs
+                        .iter()
+                        .any(|t| t.space == space && t.group == group)
+                {
+                    let mut style = self.group_style(&group);
+                    style.space = space;
+                    style.collapsed = false;
+                    self.set_group_style(style);
+                }
                 self.tabs[i].space = space;
                 self.tabs[i].last_in_space = !self
                     .tabs
@@ -159,9 +183,21 @@ impl App {
                 }
                 self.notice(format!("Moved tab to {name}."));
             }
-            Color(c) if matches!(self.panel, Panel::EditSpace(_)) => self.pending_color = c,
+            Color(c) if matches!(self.panel, Panel::EditSpace(_) | Panel::EditGroup(_)) => {
+                self.pending_color = c
+            }
             Color(_) => {}
             SaveSpace => self.save_space(),
+            ToggleGroup(group) => self.toggle_group(group),
+            NewTabIn(group) => {
+                if self.groups().contains(&group) {
+                    self.new_tab_in_group(group);
+                }
+            }
+            EditGroup(group) => self.edit_group(group),
+            CommitGroup => self.commit_group(),
+            Ungroup(group) => self.ungroup(&group),
+            Reorder(change) => self.reorder(change),
             SelectGroup(group) => {
                 let Some((i, _)) = self
                     .tabs
@@ -171,90 +207,13 @@ impl App {
                 else {
                     return;
                 };
+                self.expand_group(&group);
                 self.select(if group == self.current().group {
                     self.sel
                 } else {
                     i
                 });
             }
-        }
-    }
-    pub(super) fn create_group(&mut self) {
-        if !matches!(self.panel, Panel::Groups(false)) {
-            return;
-        }
-        if let Some(name) = self.read_name() {
-            if self.groups().contains(&name) {
-                self.notice("That group exists. Choose Move here.");
-            } else {
-                self.move_group(name);
-            }
-        } else {
-            self.notice("Type a group name first.");
-        }
-    }
-    pub(super) fn move_group(&mut self, group: String) {
-        let Some(i) = self.target_tab() else { return };
-        self.tabs[i].group = group;
-        self.manual_scroll = false;
-        self.first = 0;
-        self.set_panel(Panel::Page);
-    }
-    pub(super) fn save_group(&mut self) {
-        let Some(i) = self.target_tab() else { return };
-        let used = self
-            .saved
-            .iter()
-            .map(|t| t.name.clone())
-            .collect::<Vec<_>>();
-        let name = session::distinct(
-            &used,
-            &self
-                .read_name()
-                .unwrap_or_else(|| self.tabs[i].group.clone()),
-        );
-        let mut copy = self.session();
-        copy.active = i;
-        if let Some(snapshot) = copy.snapshot(name.clone()) {
-            self.saved.insert(0, snapshot);
-            self.set_panel(Panel::Groups(true));
-            self.notice(format!("Saved {name}"));
-        } else {
-            self.notice("Open a page before saving this group.");
-        }
-    }
-    pub(super) fn open_saved_group(&mut self, i: usize) {
-        if let Some(snapshot) = self.saved.get(i).cloned() {
-            let group = session::distinct(&self.groups(), &snapshot.name);
-            let space = self.current().space;
-            let active = self.tabs.len() + snapshot.active.min(snapshot.tabs.len() - 1);
-            for mut link in snapshot.tabs {
-                link.group = group.clone();
-                link.space = space;
-                self.tabs.push(Tab::from_link(link));
-            }
-            self.select(active);
-        }
-    }
-    pub(super) fn close_group(&mut self, g: &str) {
-        let space = self.current().space;
-        let current = self.current().id;
-        let tickets: std::collections::HashSet<_> = self
-            .tabs
-            .iter()
-            .filter(|t| t.space == space && t.group == g)
-            .map(|t| t.ticket)
-            .collect();
-        self.pending_windows
-            .retain(|_, (source, _)| !tickets.contains(source));
-        self.tabs.retain(|t| t.space != space || t.group != g);
-        if let Some(i) = self.tabs.iter().position(|t| t.id == current) {
-            self.sel = i;
-            self.set_panel(Panel::Page);
-        } else {
-            let i = self.sibling_or_home(space, session::DEFAULT, self.sel);
-            self.sel = i;
-            self.select(i);
         }
     }
     fn switch_space(&mut self, id: u32) {
@@ -322,14 +281,81 @@ impl App {
             return;
         }
         self.spaces.retain(|s| s.id != id);
-        for t in &mut self.tabs {
-            if t.space == id {
-                t.space = to;
-                t.last_in_space = false;
-            }
-        }
+        merge_space(&mut self.tabs, &mut self.group_styles, id, to);
         self.remember_tab();
         self.set_panel(Panel::Page);
         self.notice("Space removed. All tabs have been kept.");
+    }
+}
+
+/// When a space is removed, two independently named groups must not
+/// silently become a single group just because they shared a label.
+fn merge_space(tabs: &mut [Tab], styles: &mut Vec<session::GroupStyle>, from: u32, to: u32) {
+    use std::collections::{HashMap, HashSet};
+    let mut used: HashSet<String> = tabs
+        .iter()
+        .filter(|t| t.space == to)
+        .map(|t| t.group.clone())
+        .collect();
+    let mut moved = HashMap::<String, String>::new();
+    for t in tabs.iter_mut().filter(|t| t.space == from) {
+        t.space = to;
+        t.last_in_space = false;
+        if t.group != session::DEFAULT {
+            let original = &t.group;
+            let name = moved.entry(original.clone()).or_insert_with(|| {
+                let name = session::reserve_name(&mut used, original);
+                let mut style = styles
+                    .iter()
+                    .find(|s| s.space == from && s.name == *original)
+                    .cloned()
+                    .unwrap_or_else(|| session::GroupStyle::initial(from, original));
+                style.name.clone_from(&name);
+                style.space = to;
+                styles.push(style);
+                name
+            });
+            t.group.clone_from(name);
+        }
+    }
+    styles.retain(|s| s.space != from);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn removing_a_space_preserves_both_same_named_groups_and_their_colors() {
+        let mut tabs = [
+            (0, "Reading"),
+            (1, "Reading"),
+            (1, "Reading"),
+            (0, "Reading (2)"),
+            (1, session::DEFAULT),
+        ]
+        .map(|(space, name)| Tab {
+            space,
+            group: name.into(),
+            ..Tab::home()
+        });
+        let style = |space, color| session::GroupStyle {
+            space,
+            color,
+            name: "Reading".into(),
+            collapsed: space == 1,
+        };
+        let mut styles = vec![style(0, 2), style(1, 4)];
+        merge_space(&mut tabs, &mut styles, 1, 0);
+        assert!(tabs.iter().all(|t| t.space == 0));
+        assert_eq!(tabs[0].group, "Reading");
+        assert_eq!(tabs[1].group, "Reading (3)");
+        assert_eq!(tabs[2].group, "Reading (3)");
+        assert_eq!(tabs[3].group, "Reading (2)");
+        assert_eq!(tabs[4].group, session::DEFAULT);
+        assert_eq!(styles.len(), 2);
+        assert!(styles
+            .iter()
+            .any(|g| g.space == 0 && g.name == "Reading (3)" && g.collapsed && g.color == 4));
+        assert_eq!(styles[0], style(0, 2));
     }
 }

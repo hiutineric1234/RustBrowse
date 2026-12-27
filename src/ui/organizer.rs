@@ -1,9 +1,11 @@
 use super::*;
 use crate::state::Organize as O;
-const COLORS: [u32; 6] = [MINT, 0x9fc5ff, 0xc6b1fc, 0xf2a5b6, 0xffc285, 0xe7d788];
+const COLORS: [u32; crate::session::PALETTE_SIZE as usize] = [
+    MINT, 0x9fc5ff, 0xc6b1fc, 0xf2a5b6, 0xffc285, 0xe7d788, 0xb3bcc5, 0xff8981, 0x83dced,
+];
 const ROW: i32 = 46;
 
-fn accent(index: u8) -> u32 {
+pub(super) fn accent(index: u8) -> u32 {
     COLORS[index as usize % COLORS.len()]
 }
 
@@ -37,6 +39,7 @@ impl App {
     fn list_top(&self) -> i32 {
         match self.panel {
             Panel::Groups(false) => 152,
+            Panel::TabGroups => 175,
             Panel::Spaces => 105,
             _ => 63,
         }
@@ -44,9 +47,11 @@ impl App {
     pub(crate) fn organizer_height(&self) -> i32 {
         let n = match self.panel {
             Panel::EditSpace(_) => return 259,
-            Panel::Groups(true) => self.saved.len(),
+            Panel::EditGroup(Some(_)) => return 342,
+            Panel::EditGroup(None) => return 259,
+            Panel::Groups(true) => self.saved().len(),
             Panel::Spaces => self.spaces.len(),
-            Panel::Groups(false) => self.groups().len(),
+            Panel::Groups(false) | Panel::TabGroups => self.group_choices().len(),
             _ => return 188,
         };
         (self.list_top() + ROW * n.clamp(2, 7) as i32 + 48).min(self.h - TOP - 16)
@@ -56,8 +61,8 @@ impl App {
     }
     pub(crate) fn name_field(&self, w: i32) -> Option<Area> {
         match self.panel {
-            Panel::Groups(false) => Some(bx(14, 98, w - 156, 39)),
-            Panel::EditSpace(_) => Some(bx(17, 56, w - 34, 42)),
+            Panel::Groups(false) | Panel::TabGroups => Some(bx(14, 98, w - 156, 39)),
+            Panel::EditSpace(_) | Panel::EditGroup(_) => Some(bx(17, 56, w - 34, 42)),
             _ => None,
         }
     }
@@ -76,7 +81,7 @@ impl App {
             ),
             Panel::DeleteSaved(i) => {
                 let name = self
-                    .saved
+                    .saved()
                     .get(i)
                     .map(|s| s.name.clone())
                     .unwrap_or_default();
@@ -110,8 +115,101 @@ impl App {
                 }
             }
             Panel::EditSpace(id) => self.space_form(p, w, id),
-            Panel::Spaces | Panel::Groups(_) => self.organizer_list(p, w, h),
+            Panel::EditGroup(name) => self.group_form(p, w, name),
+            Panel::Spaces | Panel::Groups(_) | Panel::TabGroups => self.organizer_list(p, w, h),
             _ => {}
+        }
+    }
+    fn color_picker(&mut self, p: &mut Canvas) {
+        for (i, ink) in COLORS.into_iter().enumerate() {
+            let r = bx(13 + i as i32 * 46, 107, 42, 39);
+            let hot = self.target(r, Action::Organize(O::Color(i as u8)));
+            p.circle(r.mid() as f32, r.cy() as f32, 10., ink);
+            if hot || self.pending_color as usize % COLORS.len() == i {
+                p.arc(
+                    (r.mid(), r.cy()),
+                    14,
+                    0.,
+                    360.,
+                    if hot { self.fg() } else { ink },
+                    1.7,
+                );
+            }
+        }
+    }
+    fn group_form(&mut self, p: &mut Canvas, w: i32, name: Option<String>) {
+        let editing = name.is_some();
+        p.text(
+            bx(19, 5, w - 68, 39),
+            if editing { "Edit group" } else { "New group" },
+            18,
+            true,
+            self.fg(),
+            false,
+        );
+        if let Some(field) = self.name_field(w) {
+            p.rounded(field, 10, self.field());
+        }
+        self.color_picker(p);
+        let note = if editing {
+            "Drag the group heading to move every tab together."
+        } else {
+            "Creates a blank tab. Drag other tabs onto the group."
+        };
+        let (label, ink) = self
+            .toast
+            .as_ref()
+            .map_or((note, SOFT), |(s, _)| (s.as_str(), PEACH));
+        p.text(bx(19, 152, w - 38, 27), label, 13, false, ink, false);
+        p.fill(bx(15, 185, w - 30, 1), STROKE);
+        self.btn(
+            p,
+            bx(w - 167, 198, 150, 39),
+            if editing {
+                "Apply changes"
+            } else {
+                "Create group"
+            },
+            Action::Organize(O::CommitGroup),
+            1,
+        );
+        if let Some(name) = name {
+            self.btn(
+                p,
+                bx(17, 198, w - 195, 39),
+                "New tab in group",
+                Action::Organize(O::NewTabIn(name.clone())),
+                0,
+            );
+            self.btn(
+                p,
+                bx(17, 249, w - 195, 36),
+                "Save a copy",
+                Action::SaveGroup,
+                0,
+            );
+            self.btn(
+                p,
+                bx(w - 167, 249, 150, 36),
+                "Ungroup",
+                Action::Organize(O::Ungroup(name.clone())),
+                0,
+            );
+            self.btn(
+                p,
+                bx(w - 167, 294, 150, 35),
+                "Close group",
+                Action::Show(Panel::CloseGroup(name)),
+                3,
+            );
+            p.text(
+                bx(19, 294, w - 195, 35),
+                "Ungroup keeps every tab open.",
+                13,
+                false,
+                SOFT,
+                false,
+            );
         }
     }
     fn space_form(&mut self, p: &mut Canvas, w: i32, id: Option<u32>) {
@@ -137,21 +235,7 @@ impl App {
         if let Some(field) = self.name_field(w) {
             p.rounded(field, 10, self.field());
         }
-        for (i, ink) in COLORS.into_iter().enumerate() {
-            let r = bx(13 + i as i32 * 46, 107, 42, 39);
-            let hot = self.target(r, Action::Organize(O::Color(i as u8)));
-            p.circle(r.mid() as f32, r.cy() as f32, 10., ink);
-            if hot || self.pending_color as usize % COLORS.len() == i {
-                p.arc(
-                    (r.mid(), r.cy()),
-                    14,
-                    0.,
-                    360.,
-                    if hot { self.fg() } else { ink },
-                    1.7,
-                );
-            }
-        }
+        self.color_picker(p);
         p.text(
             bx(19, 153, w - 38, 22),
             "Spaces share your regular Sable sign-in and bookmarks.",
@@ -191,7 +275,12 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            let active = self.panel == panel;
+            let active = self.panel == panel || (self.panel == Panel::TabGroups && i == 0);
+            let (title, panel) = if self.panel == Panel::TabGroups && i == 0 {
+                ("Group tab", Panel::TabGroups)
+            } else {
+                (title, panel)
+            };
             self.section_button(
                 p,
                 bx(12 + i as i32 * 108, 9, 102, 34),
@@ -206,7 +295,8 @@ impl App {
         let y0 = self.list_top();
         let subject = self.subject_index();
         let (n, note) = match self.panel {
-            Panel::Groups(false) => {
+            Panel::Groups(false) | Panel::TabGroups => {
+                let moving = self.panel == Panel::TabGroups;
                 if let Some(i) = subject {
                     let t = &self.tabs[i];
                     let pinned = t.pinned;
@@ -248,12 +338,36 @@ impl App {
                 self.btn(
                     p,
                     bx(w - 132, 98, 118, 39),
-                    "Group tab",
+                    "Create group",
                     Action::NewGroup,
                     1,
                 );
                 p.fill(bx(15, 145, w - 30, 1), STROKE);
-                let groups = self.groups();
+                let groups = self.group_choices();
+                if moving {
+                    p.text(
+                        bx(17, 149, w - 34, 24),
+                        if groups.is_empty() {
+                            "No other groups in this space"
+                        } else {
+                            "Move tab"
+                        },
+                        13,
+                        true,
+                        SOFT,
+                        false,
+                    );
+                    if groups.is_empty() {
+                        p.text(
+                            bx(18, y0, w - 36, 78),
+                            "Enter a name above to group this tab.",
+                            14,
+                            false,
+                            SOFT,
+                            true,
+                        );
+                    }
+                }
                 let name = subject.map(|i| self.tabs[i].group.clone());
                 self.scroll = self.scroll.min(groups.len().saturating_sub(rows));
                 for (i, group) in groups.iter().skip(self.scroll).take(rows).enumerate() {
@@ -264,13 +378,47 @@ impl App {
                         .filter(|t| t.space == current && t.group == *group)
                         .count();
                     let same = name.as_ref() == Some(group);
+                    let loose = group == crate::session::DEFAULT;
+                    let label = if !loose {
+                        group.as_str()
+                    } else if moving {
+                        "Remove from group"
+                    } else {
+                        "Ungrouped"
+                    };
+                    let color = if loose {
+                        SOFT
+                    } else {
+                        accent(self.group_style(group).color)
+                    };
+                    p.circle(24., (y + 21) as f32, 5., color);
+                    if moving && loose {
+                        let r = bx(37, y, w - 51, 42);
+                        let hot = self.target(r, Action::MoveGroup(group.clone()));
+                        if hot {
+                            p.glass(r, 9, HOT);
+                        }
+                        p.text(bx(47, y, w - 70, 42), label, 14, true, self.fg(), false);
+                        continue;
+                    }
+                    if moving {
+                        self.organizer_row(
+                            p,
+                            bx(37, y, w - 51, 42),
+                            label,
+                            count,
+                            Action::MoveGroup(group.clone()),
+                            same.then_some(color),
+                        );
+                        continue;
+                    }
                     self.organizer_row(
                         p,
-                        bx(10, y, w - 159, 42),
-                        group,
+                        bx(37, y, w - 186, 42),
+                        label,
                         count,
                         Action::Organize(O::SelectGroup(group.clone())),
-                        same.then_some(self.space_ink()),
+                        same.then_some(color),
                     );
                     if !same && subject.is_some() {
                         self.btn(
@@ -281,26 +429,38 @@ impl App {
                             0,
                         );
                     } else if same {
-                        p.text(bx(w - 141, y, 90, 42), "In group", 13, false, MINT, true);
+                        p.text(
+                            bx(w - 141, y, 90, 42),
+                            if loose { "Here" } else { "In group" },
+                            13,
+                            false,
+                            MINT,
+                            true,
+                        );
                     }
-                    self.icon_button(
-                        p,
-                        bx(w - 46, y + 5, 32, 32),
-                        "close",
-                        Action::Show(Panel::CloseGroup(group.clone())),
-                        false,
-                    );
+                    if !loose {
+                        self.icon_button(
+                            p,
+                            bx(w - 46, y + 5, 32, 32),
+                            "more",
+                            Action::Organize(O::EditGroup(group.clone())),
+                            false,
+                        );
+                    }
                 }
                 (
                     groups.len(),
-                    format!(
-                        "{}   ·   Right-click a tab to organize it.",
-                        self.current_space().name
-                    ),
+                    if moving && groups.is_empty() {
+                        "Use New group in the sidebar to start with a blank tab.".into()
+                    } else if moving {
+                        "Select a destination or drag onto a group heading.".into()
+                    } else {
+                        "Select a name to switch, or Move here to group a tab.".into()
+                    },
                 )
             }
             Panel::Groups(true) => {
-                let n = self.saved.len();
+                let n = self.saved().len();
                 self.scroll = self.scroll.min(n.saturating_sub(rows));
                 if n == 0 {
                     p.text(
@@ -314,11 +474,13 @@ impl App {
                 }
                 for (row, i) in (self.scroll..n).take(rows).enumerate() {
                     let y = y0 + row as i32 * ROW;
-                    let name = self.saved[i].name.clone();
-                    let count = self.saved[i].tabs.len();
+                    let name = self.saved()[i].name.clone();
+                    let count = self.saved()[i].tabs.len();
+                    let ink = self.saved()[i].color.map_or(SOFT, accent);
+                    p.circle(24., (y + 21) as f32, 5., ink);
                     self.organizer_row(
                         p,
-                        bx(10, y, w - 62, 42),
+                        bx(37, y, w - 89, 42),
                         &name,
                         count,
                         Action::OpenGroup(i),

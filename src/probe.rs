@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod game;
+mod groups;
 mod panes;
 mod popups;
 mod preferences;
@@ -118,6 +119,7 @@ impl Probe {
         if ext_test {
             fs::write(folder.join("extension-ready.json"), "pending").unwrap();
         }
+        let groups = std::env::args().any(|arg| arg == "--groups-only");
         let windows = std::env::args().any(|arg| arg == "--windows-only");
         let panes = std::env::args().any(|arg| arg == "--panes-only");
         let game = std::env::args().any(|arg| arg == "--game-only");
@@ -133,6 +135,8 @@ impl Probe {
             "game.log"
         } else if panes {
             "panes.log"
+        } else if groups {
+            "groups.log"
         } else if windows {
             "windows.log"
         } else if features {
@@ -148,7 +152,16 @@ impl Probe {
         let port = if resume {
             let url = url::Url::parse(&app.current().url).unwrap();
             assert_eq!(url.host_str(), Some("127.0.0.1"));
-            assert_eq!(url.path(), if panes { "/pane-4" } else { "/another" });
+            assert_eq!(
+                url.path(),
+                if panes {
+                    "/pane-4"
+                } else if groups {
+                    "/pane-2"
+                } else {
+                    "/another"
+                }
+            );
             url.port().unwrap()
         } else {
             0
@@ -209,6 +222,12 @@ impl Probe {
                 325
             } else if panes {
                 320
+            } else if groups {
+                if resume {
+                    590
+                } else {
+                    540
+                }
             } else if windows {
                 220
             } else if features {
@@ -448,7 +467,8 @@ impl Probe {
             260..=289 => self.space_probe(a),
             290..=329 => self.pane_probe(a),
             330..=399 => self.game_probe(a),
-            500..=529 => self.timer_probe(a),
+            500..=529 | 600..=609 => self.timer_probe(a),
+            540..=599 | 610..=619 => self.group_probe(a),
             400..=414 | 416..=426 => self.settings_probe(a),
             201 => {
                 event(Action::Go(self.server.clone()));
@@ -538,7 +558,10 @@ impl Probe {
             }
             90 => {
                 self.snap(a, "incognito");
-                if !a.home() || !a.private || !a.saved.is_empty() || a.prefs.mode != Mode::Chromium
+                if !a.home()
+                    || !a.private
+                    || !a.saved().is_empty()
+                    || a.prefs.mode != Mode::Chromium
                 {
                     self.end(a, "FAIL private initial state");
                     return;
@@ -560,7 +583,7 @@ impl Probe {
                 self.advance(92, "Runtime confirmed InPrivate before local navigation");
             }
             92 if a.tabs.len() == 2 && a.home() => {
-                if !a.saved.is_empty()
+                if !a.saved().is_empty()
                     || a.pairing.is_some()
                     || !a.library.lock().unwrap().data.items.is_empty()
                     || a.prefs.mode != Mode::Chromium
@@ -679,6 +702,7 @@ impl Probe {
                 self.advance(80, "Enter Play with the same Chromium controller");
             }
             80 if a.player.is_some()
+                && a.display.held()
                 && !a.isolated
                 && a.current().ticket == self.ticket
                 && profile(true, false, false, false) =>
@@ -691,12 +715,16 @@ impl Probe {
                 event(Action::SetProfile(Profile::Afk));
                 self.advance(82, "Inline AFK");
             }
-            82 if a.resting() && profile(false, true, true, false) => {
+            82 if a.resting() && !a.display.held() && profile(false, true, true, false) => {
                 self.snap(a, "inline-afk");
                 event(Action::Play);
                 self.advance(83, "Return to Browser");
             }
-            83 if a.player.is_none() && a.sel == 0 && profile(true, false, false, false) => {
+            83 if a.player.is_none()
+                && !a.display.held()
+                && a.sel == 0
+                && profile(true, false, false, false) =>
+            {
                 a.tabs[1].hidden = Some(Instant::now() - Duration::from_secs(62));
                 self.advance(84, "Age AFK game past the ordinary saver delay");
             }
@@ -711,7 +739,7 @@ impl Probe {
                     self.end(a, "FAIL parked game suspended");
                     return;
                 }
-                event(Action::Select(1));
+                event(Action::Select(a.tabs[1].id));
                 self.advance(530, "Return to the parked AFK game");
             }
             530 if a.resting() && a.current().ticket == self.ticket => {
@@ -728,7 +756,7 @@ impl Probe {
                 self.advance(532, "Browse while the timer runs");
             }
             532 if a.player.is_none() && a.sel == 0 && a.tabs[1].parked_timer.is_some() => {
-                event(Action::Select(1));
+                event(Action::Select(a.tabs[1].id));
                 self.advance(533, "Return to confirm the same countdown is still active");
             }
             533 if a.player.as_ref().is_some_and(|p| p.countdown.is_some())
@@ -752,7 +780,7 @@ impl Probe {
                     );
                     return;
                 }
-                event(Action::Select(1));
+                event(Action::Select(a.tabs[1].id));
                 self.advance(
                     535,
                     "Parked timer restored Focus without selecting the game",
@@ -929,7 +957,7 @@ impl Probe {
                 self.advance(153, "Scroll vertical list independently");
             }
             153 if a.first == 0 && a.sel > 0 => {
-                event(Action::Select(0));
+                event(Action::Select(a.tabs[0].id));
                 self.advance(154, "Return to first page");
             }
             154 if a.sel == 0 && a.current().live() => {
@@ -1296,7 +1324,7 @@ impl Probe {
                 event(Action::SaveGroup);
                 self.advance(3, &format!("Chromium loaded PID {:?}", a.chromium_pids));
             }
-            3 if a.saved.len() == 1 => {
+            3 if a.saved().len() == 1 => {
                 self.snap(a, "groups");
                 event(Action::OpenGroup(0));
                 self.advance(4, "Group saved");
@@ -1450,6 +1478,12 @@ impl Probe {
                 self.advance(12, "Library");
             }
             12 => {
+                if a.current().group != crate::session::DEFAULT
+                    || a.current().return_to != Some(a.tabs[1].id)
+                {
+                    self.end(a, "FAIL new loose tab lost its grouped source");
+                    return;
+                }
                 self.snap(a, "standard");
                 event(Action::ToggleOled);
                 event(Action::CloseCurrent);
@@ -1457,6 +1491,13 @@ impl Probe {
                 self.advance(13, "OLED toggle");
             }
             13 if a.panel == Panel::Confirm(Mode::Chromium) => {
+                if a.sel != 1 || a.current().url != format!("{}another", self.server) {
+                    self.end(
+                        a,
+                        "FAIL closing loose tab did not return to its grouped source",
+                    );
+                    return;
+                }
                 event(Action::Apply);
                 self.advance(14, "Return to Chromium");
             }
@@ -1504,14 +1545,14 @@ impl Probe {
                     || a.tabs[0].ticket != 0
                     || a.tabs[0].live()
                     || a.tabs[0].group == a.tabs[1].group
-                    || a.saved.len() != 1
+                    || a.saved().len() != 1
                     || a.library.lock().unwrap().data.items.len() != 2
                 {
                     self.end(a, "FAIL cold restore");
                     return;
                 }
                 self.snap(a, "restored");
-                event(Action::Select(0));
+                event(Action::Select(a.tabs[0].id));
                 self.advance(
                     31,
                     "Restart restored the active URL and groups. Inactive tab stayed unloaded.",
@@ -1528,7 +1569,7 @@ impl Probe {
                 );
             }
             32 if a.tabs[1].page.as_ref().is_some_and(|p| p.suspended) && waited > 47_000 => {
-                event(Action::Select(1));
+                event(Action::Select(a.tabs[1].id));
                 self.advance(33, "Inactive Chromium tab suspended");
             }
             33 if a.sel == 1
@@ -1552,7 +1593,7 @@ impl Probe {
             }
             36 if a.panel == Panel::Archive && a.archive.items.len() == 7 => {
                 self.snap(a, "imported");
-                if a.saved.len() != 3
+                if a.saved().len() != 3
                     || a.tabs.len() != 2
                     || a.library.lock().unwrap().data.items.len() != 3
                 {

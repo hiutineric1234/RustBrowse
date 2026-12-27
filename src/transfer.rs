@@ -526,6 +526,7 @@ impl Archive {
                     && r.read == prior.read
                     && r.title == prior.title
                     && r.pinned == prior.pinned
+                    && r.color == prior.color
                     && r.selected == prior.selected
                 {
                     continue;
@@ -611,25 +612,35 @@ impl Archive {
                 "Recently closed"
             };
             let base_name = session::group_name(group).unwrap_or(default.into());
-            let mut name = base_name.clone();
-            let prefix = base_name.chars().take(26).collect::<String>();
-            for i in 2usize.. {
-                if used.insert(name.clone()) {
-                    break;
-                }
-                name = format!("{prefix} ({i})");
-            }
+            let name = session::reserve_name(&mut used, &base_name);
             let active = records.iter().position(|r| r.selected).unwrap_or(0);
+            let color = records.iter().find_map(|r| {
+                let color = if r.color.eq_ignore_ascii_case("gray") {
+                    "grey"
+                } else {
+                    r.color.as_str()
+                };
+                session::GROUP_COLORS
+                    .iter()
+                    .position(|c| c.eq_ignore_ascii_case(color))
+                    .map(|i| i as u8)
+            });
             let tabs = records
                 .iter()
                 .map(|r| Link {
                     url: r.url.clone(),
                     title: r.title.clone(),
                     group: name.clone(),
+                    pinned: r.pinned,
                     ..Default::default()
                 })
                 .collect();
-            snapshots.push(Snapshot { name, tabs, active });
+            snapshots.push(Snapshot {
+                name,
+                color,
+                tabs,
+                active,
+            });
             if snapshots.len() > 2000 {
                 return Err("Too many groups. Split this export.".into());
             }
@@ -832,6 +843,9 @@ mod tests {
             (6, 1, Some(1))
         );
         assert_eq!(saved[0].active, 1);
+        assert_eq!(saved[0].color, Some(0));
+        assert!(saved[0].tabs[0].pinned);
+        assert!(!saved[0].tabs[1].pinned);
         assert_eq!(session::Session::open_profile(&base).unwrap().saved, saved);
         assert_eq!(lib.data.items.len(), 1);
         assert!(!lib.data.items[0].url.contains("wiki"));

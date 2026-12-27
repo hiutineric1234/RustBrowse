@@ -10,6 +10,7 @@ impl Action {
     ) -> Result<(), String> {
         p.change_options(base, |options| match self {
             Action::GameCpu => options.cpu = options.cpu.next(),
+            Action::KeepScreenOn => options.keep_screen_on = !options.keep_screen_on,
             Action::AutoFull => options.fullscreen_on_start = !options.fullscreen_on_start,
             Action::AfkSound => options.mute = !options.mute,
             Action::AfkTrigger => options.trigger = options.trigger.next(),
@@ -18,6 +19,25 @@ impl Action {
     }
 }
 impl App {
+    pub(super) fn update_display_request(&mut self) {
+        let want = self.player.as_ref().is_some_and(|player| {
+            player.options.keep_screen_on
+                && player.mode == Profile::Focus
+                && !self.minimized
+                && unsafe { IsWindowVisible(self.hwnd).as_bool() }
+                && self.panel.shows_page()
+                && !self.home()
+                && self
+                    .current()
+                    .page
+                    .as_ref()
+                    .is_some_and(|page| page.visible && !page.suspended)
+        });
+        if self.display.update(want).is_err() {
+            self.notice("Windows could not keep the screen on for this game.");
+        }
+    }
+
     pub(super) fn apply_game_budget(&mut self) {
         let (Some(job), Some(player)) = (&mut self.game_job, &self.player) else {
             return;

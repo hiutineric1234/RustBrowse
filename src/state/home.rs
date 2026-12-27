@@ -19,7 +19,8 @@ impl App {
         }
     }
     pub fn rail_slots(&self) -> usize {
-        ((self.h - self.header() - if self.private { 150 } else { 196 }) / 43).max(1) as usize
+        ((self.h - self.header() - if self.private { 150 } else { 196 }) / drag::STEP).max(1)
+            as usize
     }
     pub fn site_field(&self) -> Area {
         let w = (self.w - 120).min(566);

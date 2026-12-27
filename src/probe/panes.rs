@@ -84,7 +84,7 @@ impl Probe {
                 self.advance(323, "Open third fixture");
             }
             323 if a.tabs.len() == 3 && a.current().live() && !a.current().loading => {
-                event(Action::Select(1));
+                event(Action::Select(a.tabs[1].id));
                 self.advance(290, "Select the second tab");
             }
             290 if a.sel == 1 => {

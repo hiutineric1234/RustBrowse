@@ -33,6 +33,20 @@ impl Probe {
         let playing = a.panel == Panel::Page && game.mode == Profile::Focus && !active;
         let borderless = a.fullscreen.as_ref().is_some_and(|s| s.borderless);
         let afk = game.mode == Profile::Afk && !game.automatic && profile(false, true, true);
+        if matches!(self.phase, 501 | 511 | 512 | 522 | 523 | 528)
+            && playing
+            && frames > 2
+            && profile(true, false, false)
+            && !a.minimized
+            && !a.display.held()
+        {
+            self.end(a, "FAIL visible Focus game lost its screen request");
+            return;
+        }
+        if (a.minimized || a.resting() || !a.panel.shows_page()) && a.display.held() {
+            self.end(a, "FAIL hidden game still owns a screen request");
+            return;
+        }
         match self.phase {
             500 => {
                 event(Action::Go(format!("{}motion", self.server)));
@@ -218,6 +232,60 @@ impl Probe {
                 && a.current().ticket == self.ticket
                 && Self::window(a) == self.normal =>
             {
+                if self.click_main(a, Action::Show(Panel::Profiles)) {
+                    self.advance(
+                        600,
+                        "Visible game holds screen, AFK and minimized game release it",
+                    );
+                }
+            }
+            600 if a.panel == Panel::Profiles => {
+                if self.click_main(a, Action::KeepScreenOn) {
+                    self.advance(601, "Turn Keep screen on off");
+                }
+            }
+            601 if !game.options.keep_screen_on
+                && !player::Player::new(&a.base).options.keep_screen_on =>
+            {
+                event(Action::SetProfile(Profile::Focus));
+                self.advance(602, "Return to Focus with idle sleep allowed");
+            }
+            602 if playing && profile(true, false, false) && !a.display.held() => {
+                event(Action::KeepScreenOn);
+                self.advance(603, "Restore Keep screen on");
+            }
+            603 if playing
+                && a.display.held()
+                && player::Player::new(&a.base).options.keep_screen_on =>
+            {
+                post(a.hwnd, Event::SystemSleep(true));
+                self.advance(604, "Simulate manual suspend notification only");
+            }
+            604 if !a.display.held() => {
+                post(a.hwnd, Event::Layout);
+                self.advance(605, "No reacquisition during sleep");
+            }
+            605 if !a.display.held() => {
+                post(a.hwnd, Event::SystemSleep(false));
+                self.advance(606, "Simulate interactive resume notification");
+            }
+            606 if playing && a.display.held() => {
+                unsafe {
+                    let _ = ShowWindow(a.hwnd, SW_HIDE);
+                }
+                self.advance(608, "Hide without minimizing or resizing");
+            }
+            608 if !a.display.held() && !unsafe { IsWindowVisible(a.hwnd).as_bool() } => {
+                unsafe {
+                    let _ = ShowWindow(a.hwnd, SW_SHOWNOACTIVATE);
+                }
+                self.advance(609, "Show a live game without activating it");
+            }
+            609 if playing && a.display.held() && unsafe { IsWindowVisible(a.hwnd).as_bool() } => {
+                event(Action::SetProfile(Profile::Pause));
+                self.advance(607, "Pause releases power requests");
+            }
+            607 if game.mode == Profile::Pause && !a.display.held() => {
                 self.end(a, "PASS");
             }
             _ => {}
