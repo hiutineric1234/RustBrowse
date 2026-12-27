@@ -1,0 +1,26 @@
+* { box-sizing:border-box }
+:root { color-scheme:dark; font:16px/1.5 "Segoe UI",system-ui,sans-serif; background:#0d1314; color:#eef5f1 }
+body { margin:0 }
+main { max-width:770px; padding:clamp(24px,6vh,75px) 22px; margin:auto }
+header { display:flex; gap:14px; align-items:center; font-size:19px; font-weight:650 }
+.orbit { position:relative; width:30px; height:30px; border-radius:50%; background:linear-gradient(140deg,#a8f9d1,#427c66) }
+.orbit:before { content:""; position:absolute; inset:2px -1px 5px 6px; background:#0d1314; border-radius:50% }
+.orbit:after { content:""; position:absolute; top:11px; left:-8px; width:44px; height:8px; border:1px solid #a6e0c7; border-top-color:transparent; border-radius:50%; transform:rotate(-20deg) }
+h1 { margin:36px 0 10px; letter-spacing:-1.3px; font-size:clamp(30px,5vw,43px); font-weight:600; line-height:1.17 }
+p,footer,aside,small { color:#aabbb4 }
+p { margin:0 0 32px; max-width:570px }
+fieldset { padding:0; border:0; margin:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr)); gap:10px }
+legend { font-weight:600; margin-bottom:14px; color:#d5e4db }
+label { padding:17px; display:flex; align-items:center; gap:14px; cursor:pointer; border-radius:15px; border:1px solid #293637; background:#171f20; font-weight:550 }
+label:has(input:checked) { background:#173027; border-color:#416e58 }
+label:hover { border-color:#8ccbad }
+input { accent-color:#a3ebc9; width:18px; height:18px; flex-shrink:0 }
+small { display:block; font-size:13px; font-weight:400; margin-top:2px }
+aside,footer { font-size:14px; margin:22px 0 }
+#summary { white-space:pre-line; color:#b3e5cb }
+.actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:20px }
+button { font:inherit; font-weight:650; background:#a0e6c5; border:0; border-radius:12px; padding:13px 24px; color:#10251c; cursor:pointer }
+button:disabled { opacity:.6 }
+button:hover { filter:brightness(1.1) }
+#prepare:has(+ #download:not([hidden])) { background:#22302d; color:#cbe3d9 }
+b { color:#e0ebe3 }

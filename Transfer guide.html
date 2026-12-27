@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-HK">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Sable · 搬移瀏覽器資料 / Browser transfer guide</title>
+<style>
+:root{color-scheme:dark;--ink:#eff7f4;--muted:#b0c3c3;--mint:#9de8c7;--line:#2d4246;--box:#101c22;--dim:#192b31;--bg:#080f14}
+*{box-sizing:border-box}
+html{background:var(--bg);color:var(--ink);font:16px/1.7 "Segoe UI","Microsoft JhengHei",sans-serif}
+body{margin:0 auto;padding:clamp(20px,5vw,54px) 0 70px;max-width:900px;width:90%;overflow-wrap:anywhere}
+body:before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:500px;background:radial-gradient(ellipse at top left,#103631,transparent 65%),radial-gradient(ellipse at top right,#252043,transparent 60%)}
+header{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.brand{font-size:22px;font-weight:650;display:flex;align-items:center;gap:13px;letter-spacing:.4px}
+.moon{display:inline-block;width:30px;height:30px;border-radius:100%;box-shadow:inset 8px -5px var(--mint);transform:rotate(-15deg);position:relative}
+.moon:after{content:"✦";color:#f6d3a8;position:absolute;left:16px;top:-7px;font-size:18px}
+input{position:absolute;opacity:0;width:1px;height:1px}
+.lang{display:flex;gap:2px;background:var(--bg);padding:4px;border:1px solid var(--line);border-radius:30px}
+label{cursor:pointer;border-radius:26px;color:var(--muted);font-size:14px;padding:5px 16px;font-weight:600}
+#hk:checked~header label[for=hk],#en:checked~header label[for=en]{color:#092821;background:var(--mint)}
+#hk:focus-visible~header label[for=hk],#en:focus-visible~header label[for=en],a:focus-visible,summary:focus-visible{outline:3px solid #fee3ac;outline-offset:4px}
+#hk:checked~[lang=en],#en:checked~[lang=zh-HK]{display:none}
+h1{font-size:clamp(31px,5.5vw,48px);letter-spacing:-.025em;line-height:1.18;margin:51px 0 14px}
+h2{font-size:clamp(21px,3.6vw,27px);line-height:1.36;margin:0 0 15px}
+p{margin:8px 0}
+.lead{font-size:18px;color:#cadae1;max-width:790px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:27px 0}
+a{color:var(--mint);text-decoration-skip-ink:auto;text-underline-offset:4px}
+nav a{padding:17px 18px;text-decoration:none;font-weight:650;background:linear-gradient(145deg,#203932,var(--box));border:1px solid #37544d;border-radius:16px}
+nav a:hover,nav a:focus{border-color:var(--mint)}
+nav small{display:block;font-weight:400;color:var(--muted);margin-top:4px;line-height:1.5;font-size:14px}
+aside,section{border:1px solid var(--line);padding:clamp(17px,4vw,30px);border-radius:19px;background:var(--box);margin:18px 0;scroll-margin:16px}
+section:target{border-color:var(--mint)}
+aside{color:#e9cfab;background:#211c1b;border-color:#4d3e31;padding-block:16px}
+.tag{display:inline-block;color:var(--mint);margin-right:12px;font-size:20px;font-weight:700}
+ol{padding:0;margin:0;counter-reset:step;list-style:none}
+li{margin-top:15px;padding-left:41px;position:relative}
+li:before{content:counter(step);counter-increment:step;position:absolute;left:0;top:0;width:27px;text-align:center;color:var(--mint);background:#17392f;border-radius:50%;font-weight:600}
+kbd,code{font-family:"Cascadia Mono",Consolas,monospace;font-size:.91em;color:#d5e7ee;background:var(--dim);padding:3px 6px;border-radius:6px}
+kbd{white-space:nowrap;border:1px solid #46555a;border-bottom-width:2px}
+b,strong{font-weight:650;color:var(--ink)}
+.sub{color:var(--muted);font-size:15px;border-top:1px solid var(--line);padding-top:14px;margin-top:22px}
+dl{margin:0}
+dt{margin:14px 0 4px;font-weight:600;color:var(--mint)}
+dd{margin:0;color:#d5e1e5}
+footer{color:var(--muted);margin-top:28px;font-size:14px}
+@media(max-width:650px){nav{grid-template-columns:1fr;gap:8px}nav a{padding:12px 15px}h1{margin-top:33px}li{padding-left:34px}body{width:92%}label{padding:4px 10px}}
+@media print{html{color-scheme:light;background:white}body{width:100%;padding:0}body:before,nav,.lang{display:none}*{color:black!important;background:white!important}h1{font-size:27px;margin:15px 0}h2{font-size:20px}section,aside{break-inside:avoid;margin:12px 0;padding:14px}li{margin:6px 0}a{text-decoration:none}}
+</style>
+<body>
+<input type="radio" name="language" id="hk" aria-label="繁體中文" checked>
+<input type="radio" name="language" id="en" aria-label="English">
+<header><div class="brand"><i aria-hidden="true" class="moon"></i>Sable</div>
+<div class="lang"><label for="hk">繁體中文</label><label for="en" lang="en">English</label></div></header>
+<main lang="zh-HK">
+<h1>將瀏覽器資料搬到 Sable</h1>
+<p class="lead">先將 Windows ZIP 完整解壓，開 <b>Sable.exe</b>。喺普通視窗首頁撳 <b>Import data</b>，或者按 <kbd>Ctrl + Shift + B</kbd>。揀下面其中一條路線，原本嘅資料會保留。</p>
+<nav aria-label="選擇搬移方式">
+<a href="#local-hk">A　同一部電腦<small>直接讀取書籤、瀏覽紀錄同常用網站。</small></a>
+<a href="#full-hk">B　連分頁一齊搬<small>包括開緊同最近關閉嘅分頁，亦可搬閱讀清單。</small></a>
+<a href="#file-hk">C　已經有匯出檔<small>用 HTML、Bookmarks 或 JSON 檔案。</small></a>
+</nav>
+<aside>搬移唔包括密碼、Cookie、付款資料、登入狀態、無痕視窗同外掛設定。你需要喺 Sable 重新登入。網址同標題可能包含私人資料，請妥善保管匯出檔，唔好上傳去公開位置。</aside>
+<section id="local-hk">
+<h2><span class="tag">A</span>直接由本機搬移</h2>
+<ol>
+<li>喺 <b>Import browser data</b> 揀 <b>Find browsers</b>。Sable 會列出 Chrome、Edge、Brave、Vivaldi 或 Chromium 嘅標準 Windows 設定檔。</li>
+<li>揀來源，例如 <b>Chrome · Default</b>。同一個瀏覽器有幾個設定檔時，逐個匯入。撳選項先會讀取該設定檔列出嘅資料作預覽。</li>
+<li>核對數量，撳一下取消唔需要嘅類別。想書籤出現喺 <b>Library</b> 就保留「Add … bookmarks to Library」選項。只想留喺本機匯入清單，就關閉呢個選項。</li>
+<li>撳 <b>Import</b> 確認。想放棄就撳 <b>Cancel</b>。匯入後去<a href="#check-hk">核對資料</a>。</li>
+</ol>
+<p class="sub">如果瀏覽紀錄讀唔到，先儲存舊瀏覽器入面嘅工作，再正常退出佢後重試。其他安裝路徑、受保護格式或大型資料庫可改用 B。要保留開緊嘅分頁，先做 B。</p>
+</section>
+<section id="full-hk">
+<h2><span class="tag">B</span>用 Sable Transfer 搬移分頁</h2>
+<ol>
+<li>保留想搬嘅普通分頁。喺 Sable 嘅搬移畫面撳 <b>Open folder</b>，記低 <b>Sable Transfer</b> 資料夾位置。資料夾內應有 <code>manifest.json</code>。</li>
+<li>返去<b>原本嘅瀏覽器</b>。Chrome 開 <code>chrome://extensions</code>，Edge 開 <code>edge://extensions</code>，Brave 開 <code>brave://extensions</code>。開啟 <b>Developer mode</b>，撳 <b>Load unpacked</b>，揀成個 <b>Sable Transfer</b> 資料夾。</li>
+<li>喺外掛選單撳 <b>Sable Transfer</b>。揀需要嘅類別，撳 <b>Review transfer</b>，檢查權限同數量。如果做咗 A，可以只揀 <b>Open tabs</b>、<b>Recently closed</b> 同 <b>Reading list</b>，避免重複匯入其他類別。</li>
+<li>撳 <b>Save file</b>，喺下載資料夾搵 <code>Sable-Transfer-日期.json</code>。跟住做 C。核對成功後，移除外掛。如果本來關咗開發人員模式，可以關返佢。</li>
+</ol>
+<p class="sub">實際可匯出範圍由原瀏覽器決定。未支援嘅類別可以取消再試。公司管理嘅瀏覽器如果唔准載入外掛，可用 A 或書籤 HTML。只載入你信任嘅版本。</p>
+</section>
+<section id="file-hk">
+<h2><span class="tag">C</span>匯入一個檔案</h2>
+<ol>
+<li>只想搬書籤，可以喺原瀏覽器嘅書籤管理員揀「匯出書籤」儲存為 HTML。有 Sable Transfer JSON 就直接用嗰份。</li>
+<li>喺 Windows 版 Sable 按 <kbd>Ctrl + Shift + B</kbd> → <b>Choose file…</b>。亦接受 Chromium 嘅 <code>Bookmarks</code>、<code>AccountBookmarks</code> 同包含 <code>Browser History</code> 陣列嘅 Google 歷史 JSON。</li>
+<li>檢查各類數量同 Library 選項，再撳 <b>Import</b>。分頁會另存為群組，唔會自動載入網站。</li>
+</ol>
+</section>
+<section id="check-hk">
+<h2>核對資料</h2>
+<dl>
+<dt><kbd>Ctrl + B</kbd>　書籤</dt><dd>Library 每個網址只顯示一次。要睇原有資料夾或者只存喺匯入清單嘅書籤，用 <b>View imported → Bookmarks</b>。</dd>
+<dt><kbd>Ctrl + G</kbd> → Saved　分頁群組</dt><dd>撳組名會喺目前嘅 Space 開副本。新匯入嘅群組會保留支援嘅顏色同釘選狀態。想移動分頁，直接拖到有顏色嘅組名。網站可能要求重新登入。</dd>
+<dt><kbd>Ctrl + H</kbd>　已匯入嘅瀏覽紀錄</dt><dd>輸入標題、網址或資料夾名稱，再撳 <b>Search</b>。揀 <b>All</b>、<b>Reading list</b> 或 <b>Top sites</b> 睇其他資料。</dd>
+<dt><kbd>Ctrl + Shift + B</kbd> → View imported　全部匯入資料</dt><dd><b>Clear</b> 只會刪除本機匯入索引，網站嘅引擎選擇會保留。Library 書籤同 Saved 群組要另外刪除。</dd>
+</dl>
+</section>
+<section>
+<h2>搬到 Android 手機</h2>
+<p><b>只同步書籤同指定分頁</b>　兩部裝置連接同一個私人網絡。Windows 撳 <b>••• → Library and sync → Sync phone</b>，Android 揀 <b>Library → Scan to sync</b>，掃描並核實電腦地址。一次性 QR 碼兩分鐘後失效。刪除項目都會雙向同步。</p>
+<p><b>匯入更多類別</b>　將 B 嘅 JSON 私下傳到手機，喺 <b>Library → Import → Choose file</b> 揀檔，再核對資料。每項旁邊嘅 <b>•••</b> 可以加書籤、加到 Shared tabs 或儲存成群組。歷史紀錄唔會經 QR 同步。</p>
+</section>
+<section>
+<h2>常見問題</h2>
+<dl>
+<dt>點解數量少咗？</dt><dd>只接受一般 HTTP 同 HTTPS 網址。瀏覽器內部頁、重複項目、部分一次性登入連結同未支援資料會略過。同一網址位於不同資料夾嘅紀錄，可以多過 Library 嘅書籤數量。</dd>
+<dt>見到 Nothing new 或者部分資料讀唔到？</dt><dd>先檢查 <b>View imported</b>，核對來源設定檔，再試其他搬移方式。匯入檔案同本機索引最多 64 MiB、100,000 項。Library 最多 2,000 項（包括刪除記錄）及 2 MiB。</dd>
+<dt>搵唔到外掛資料夾或指南？</dt><dd>由 ZIP 解壓成個 Sable-Windows 資料夾，保留 <code>WebView2Loader.dll</code>、<code>servo</code>、<code>Sable Transfer</code> 同本指南。需要更新版本時，先關閉所有 Sable 視窗。</dd>
+</dl>
+</section>
+<footer>Windows 嘅一般資料儲存喺 <code>%LOCALAPPDATA%\Sable</code>。核對完成後，刪除唔再需要嘅搬移檔案。呢份指南可以離線使用。</footer>
+</main>
+<main lang="en">
+<h1>Bring your browser data to Sable</h1>
+<p class="lead">Extract the entire Windows ZIP and run <b>Sable.exe</b>. In a regular window, select <b>Import data</b> on the start page or press <kbd>Ctrl + Shift + B</kbd>. Choose one of the routes below. Your originals stay in the source browser.</p>
+<nav aria-label="Transfer methods">
+<a href="#local-en">A　On this PC<small>Copy bookmarks, history and top sites directly.</small></a>
+<a href="#full-en">B　Include tabs<small>Bring open tabs, recent tabs and your reading list too.</small></a>
+<a href="#file-en">C　Use a file<small>Import an HTML, Bookmarks or JSON export.</small></a>
+</nav>
+<aside>Passwords, cookies, payment details, sign-in sessions, private tabs and extension settings stay out of the transfer. Sign in again in Sable. URLs and titles may be sensitive. Keep exports private.</aside>
+<section id="local-en">
+<h2><span class="tag">A</span>Copy from this PC</h2>
+<ol>
+<li>On <b>Import browser data</b>, select <b>Find browsers</b>. Sable checks standard Windows profile locations for Chrome, Edge, Brave, Vivaldi and Chromium.</li>
+<li>Select one profile such as <b>Chrome · Default</b> to read the listed categories for a preview. Repeat for other profiles if needed.</li>
+<li>Review the counts. Click any category to exclude it. Leave <b>Add … bookmarks to Library</b> on to put bookmarks in your Library for optional phone sync. Turn it off to keep them in the local import archive only.</li>
+<li>Click <b>Import</b> to save, or <b>Cancel</b> to leave without saving. Then <a href="#check-en">check the result</a>.</li>
+</ol>
+<p class="sub">If history is unavailable, save your work and close the source browser normally before retrying. For custom locations, protected files or large databases, try B. If you need the tabs that are open now, do B first.</p>
+</section>
+<section id="full-en">
+<h2><span class="tag">B</span>Include tabs with Sable Transfer</h2>
+<ol>
+<li>Keep the regular tabs you want open. In Sable’s import screen select <b>Open folder</b> to locate <b>Sable Transfer</b>. The folder contains <code>manifest.json</code>.</li>
+<li>Switch to your <b>source browser</b>. Open <code>chrome://extensions</code>, <code>edge://extensions</code> or <code>brave://extensions</code>. Turn on <b>Developer mode</b>, choose <b>Load unpacked</b> and select the entire <b>Sable Transfer</b> folder.</li>
+<li>Choose <b>Sable Transfer</b> from the extensions menu. Select categories and click <b>Review transfer</b>. Check the permissions and counts. If you already used A, select just <b>Open tabs</b>, <b>Recently closed</b> and <b>Reading list</b> to avoid overlapping imports.</li>
+<li>Click <b>Save file</b>. Look for <code>Sable-Transfer-YYYY-MM-DD.json</code> in Downloads. Continue with C. After checking the result, remove the extension and restore your previous Developer mode setting.</li>
+</ol>
+<p class="sub">Only load extensions you trust. Availability depends on the source browser. Deselect an unsupported category and retry. If a managed device blocks local extensions, use A or export bookmarks as HTML.</p>
+</section>
+<section id="file-en">
+<h2><span class="tag">C</span>Import a file</h2>
+<ol>
+<li>For bookmarks alone, use <b>Export bookmarks</b> in your original browser’s bookmark manager to save HTML. If you already have a Sable Transfer JSON file, use it directly.</li>
+<li>In Sable for Windows press <kbd>Ctrl + Shift + B</kbd> → <b>Choose file…</b>. You can also select a Chromium <code>Bookmarks</code> or <code>AccountBookmarks</code> file, or a Google history JSON file with a <code>Browser History</code> array.</li>
+<li>Check the category counts and the Library setting, then select <b>Import</b>. Tab groups are saved without opening any websites.</li>
+</ol>
+</section>
+<section id="check-en">
+<h2>Check the result</h2>
+<dl>
+<dt><kbd>Ctrl + B</kbd>　Bookmarks</dt><dd>Library shows one bookmark per address. To see folder paths or local-only bookmarks, use <b>View imported → Bookmarks</b>.</dd>
+<dt><kbd>Ctrl + G</kbd> → Saved　Tab groups</dt><dd>Select the name to open a copy in this Space. New imports keep supported colors and pinned tabs. Drag a tab onto a colored heading to move it. Sites may ask you to sign in again.</dd>
+<dt><kbd>Ctrl + H</kbd>　Imported history</dt><dd>Search by title, URL or folder. Switch to <b>All</b>, <b>Reading list</b> or <b>Top sites</b> to see other categories.</dd>
+<dt><kbd>Ctrl + Shift + B</kbd> → View imported　Local archive</dt><dd><b>Clear</b> removes the local index and keeps your engine preferences. Remove saved groups and Library bookmarks separately.</dd>
+</dl>
+</section>
+<section>
+<h2>Bring links to Android</h2>
+<p><b>For bookmarks and Shared tabs</b>, connect both devices to the same private network. Choose <b>••• → Library and sync → Sync phone</b> on Windows and <b>Library → Scan to sync</b> on Android. Verify the computer address. Each QR code works once and expires after two minutes. Deletions sync in both directions.</p>
+<p><b>For more categories</b>, transfer the JSON from B privately to your phone. Use <b>Library → Import → Choose file</b>. The <b>•••</b> menu beside a link can add a bookmark, share a tab or save a group. QR sync excludes browsing history.</p>
+</section>
+<section>
+<h2>Troubleshooting</h2>
+<dl>
+<dt>Why are some counts lower?</dt><dd>Sable accepts ordinary HTTP and HTTPS links. It skips internal pages, duplicates, some temporary login links and unsupported records. The same bookmark in several folders can have multiple archive entries and one Library entry.</dd>
+<dt>Nothing new or some files unavailable?</dt><dd>Check <b>View imported</b> and confirm the source profile. If necessary, try another route. Import files and the local archive are limited to 64 MiB and 100,000 entries. Library holds up to 2,000 records including deletion markers and 2 MiB.</dd>
+<dt>Missing the extension or guide?</dt><dd>Extract the complete Sable-Windows folder. Keep <code>WebView2Loader.dll</code>, <code>servo</code>, <code>Sable Transfer</code> and this guide beside Sable.exe. Close all Sable windows before updating the app.</dd>
+</dl>
+</section>
+<footer>Regular Windows data lives in <code>%LOCALAPPDATA%\Sable</code>. Once you have verified the result, delete exports you no longer need. This guide works offline.</footer>
+</main>
+</body>
+</html>

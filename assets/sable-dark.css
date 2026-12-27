@@ -1,0 +1,4 @@
+:root { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+  :root { background-color: #000; }
+}

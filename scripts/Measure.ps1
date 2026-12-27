@@ -1,0 +1,97 @@
+# Measure a release build on identical static pages. No user profiles,
+# global memory counters, browser flags, registry changes or external network.
+param([switch]$ShowWindow)
+$ErrorActionPreference='Stop'
+Set-Location (Split-Path $PSScriptRoot)
+$base="$PWD/test-results"
+if(Get-Process -Name 'Sable','Sable Play' -ErrorAction SilentlyContinue){throw 'Close other Sable windows before measuring.'}
+. "$PSScriptRoot/MeasureHost.ps1"
+$results=@()
+foreach($mode in 'Empty','Chromium','Lite','Play'){
+    $exe=(Resolve-Path -LiteralPath "dist/Sable-Windows/Sable.exe").Path
+    $instance=Join-Path $base ("measure-"+[Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path "$instance/Sable" -Force | Out-Null
+    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $listener.Start()
+    $port=$listener.LocalEndpoint.Port
+    $rows=@(1..12 | ForEach-Object { @{group='Main';title="Test $_";url="http://127.0.0.1:$port/page/$_"} })
+    if ($mode -eq 'Play'){
+        New-Item -ItemType Directory -Path "$instance/Sable/Play" | Out-Null
+        @{open=@($rows[5]);active=0;saved=@()} | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath "$instance/Sable/Play/Session.json" -Encoding utf8NoBOM
+    } elseif ($mode -ne 'Empty'){
+        @{open=$rows;active=5;saved=@()} | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath "$instance/Sable/Session.json" -Encoding utf8NoBOM
+        @{mode=$mode;saver=$true;oled=$true;rules=@{}} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$instance/Sable/Preferences.json" -Encoding utf8NoBOM
+    }
+    $web=Start-ThreadJob -ArgumentList $listener -ScriptBlock {
+        param($server)
+        $ErrorActionPreference='Stop'
+        $until=[DateTime]::UtcNow.AddSeconds(35)
+        while([DateTime]::UtcNow -lt $until){
+            try {
+                if(!$server.Pending()){Start-Sleep -Milliseconds 25;continue}
+                $client=$server.AcceptTcpClient()
+                try{
+                    $io=$client.GetStream()
+                    $io.ReadTimeout=500
+                    $request=[IO.StreamReader]::new($io).ReadLine()
+                    if(!$request){continue}
+                    if($request -match '^GET /page/(\d+) '){$Matches[1]}
+                    $body='<!doctype html><meta charset=utf-8><title>Local page</title><body style="margin:8%;background:#101818;color:#acdec5;font:20px system-ui"><h1>Sable</h1><p>Local page for measuring memory.</p>'
+                    $response="HTTP/1.1 200 OK"+[Environment]::NewLine+"Content-Type: text/html"+[Environment]::NewLine+"Content-Length: "+$body.Length+[Environment]::NewLine+"Connection: close"+[Environment]::NewLine+[Environment]::NewLine+$body
+                    $bytes=[Text.Encoding]::ASCII.GetBytes($response)
+                    $io.Write($bytes,0,$bytes.Length)
+                } catch [IO.IOException] {} finally { $client.Dispose() }
+            } catch [InvalidOperationException] { break }
+        }
+    }
+    try {
+        $sample = Invoke-SableMeasurement -Binary $exe -TemporaryRoot $instance -Play:($mode -eq 'Play') -ShowWindow:$ShowWindow -Sample {
+            param($browser, $window)
+            Start-Sleep -Seconds 5
+            $browser.Refresh()
+            if($browser.HasExited){throw 'Test instance disappeared.'}
+            $all=Get-CimInstance Win32_Process -Property Name,ProcessId,ParentProcessId
+            $ids=@($browser.Id)
+            do{
+                $next=@($all | Where-Object {$ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId} | ForEach-Object ProcessId)
+                $ids+=$next
+            }while($next.Count -gt 0)
+            $filter=($ids | ForEach-Object {"IDProcess=$_"}) -join ' OR '
+            $counters=Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter $filter
+            $bytes=($counters | Measure-Object -Property WorkingSetPrivate -Sum).Sum
+            if (!$bytes){throw 'Private working set counters unavailable.'}
+            $names=@($all | Where-Object {$ids -contains $_.ProcessId} | ForEach-Object Name)
+            $sample=[pscustomobject]@{
+                Mode=$mode;Visible=[SableMeasureWindow]::IsWindowVisible($window);SableProcesses=$ids.Count;WebView2=@($names -eq 'msedgewebview2.exe').Count
+                Servo=@($names -eq 'servoshell.exe').Count;PrivateWorkingSetMiB=[Math]::Round($bytes/1MB,1)
+                IdleCPUms=0;SampleSeconds=0
+            }
+            $procs=@(Get-Process -Id $ids -ErrorAction SilentlyContinue)
+            $before=($procs | Measure-Object CPU -Sum).Sum
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            Start-Sleep -Seconds 4
+            foreach($p in $procs){$p.Refresh()}
+            $after=($procs | Measure-Object CPU -Sum).Sum
+            $sample.SampleSeconds=[Math]::Round($clock.Elapsed.TotalSeconds,2)
+            $sample.IdleCPUms=[Math]::Round(($after-$before)*1000,1)
+            $sample
+        }
+        $requested=@(Receive-Job $web | Sort-Object -Unique)
+        if ($mode -eq 'Empty'){
+            if($requested.Count -ne 0 -or $sample.WebView2 -or $sample.Servo){throw 'A renderer started on the blank tab.'}
+        } else {
+            if($requested.Count -ne 1 -or $requested[0] -ne '6'){throw "Lazy load failed for $mode. Actual pages $requested"}
+            if($mode -eq 'Lite' -and ($sample.WebView2 -or !$sample.Servo)){throw 'Unexpected Chromium in Lite'}
+            if($mode -in 'Chromium','Play' -and (!$sample.WebView2 -or $sample.Servo)){throw 'Unexpected renderer in Chromium'}
+            if($mode -eq 'Play' -and (!(Test-Path -LiteralPath "$instance/Sable/Play/WebView2") -or (Test-Path -LiteralPath "$instance/Sable/WebView2"))){throw 'Incorrect Play data directory'}
+        }
+        $sample | Add-Member -NotePropertyName PagesRequested -NotePropertyValue $requested.Count
+        $results+=$sample
+        $sample | Format-List
+    } finally {
+        $listener.Stop()
+        Stop-Job -Job $web
+        Remove-Job -Job $web
+    }
+}
+$results | ConvertTo-Json | Set-Content -LiteralPath "$base/measurements.json" -Encoding utf8NoBOM

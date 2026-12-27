@@ -1,0 +1,17 @@
+<resources>
+    <style name="Sable" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#111819</item>
+        <item name="android:alertDialogTheme">@style/SableDialog</item>
+        <item name="android:colorAccent">#9FE6C7</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="SableDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#9FE6C7</item>
+        <item name="android:colorBackgroundFloating">#15201F</item>
+        <item name="android:windowBackground">@drawable/dialog</item>
+    </style>
+</resources>

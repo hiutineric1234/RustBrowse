@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Transfer to Sable</title>
+  <link rel="stylesheet" href="transfer.css">
+  <script defer src="collect.js"></script>
+  <script defer src="transfer.js"></script>
+</head>
+<body>
+<main>
+  <header><span class="orbit" aria-hidden="true"></span>Sable</header>
+  <h1>Bring your pages with you</h1>
+  <p>Choose what to copy from this browser. You’ll review the counts before saving a local file.</p>
+  <fieldset id="choices">
+    <legend>Include in this transfer</legend>
+    <label><input type="checkbox" value="bookmark" checked><span>Bookmarks<small>Links and their folder paths</small></span></label>
+    <label><input type="checkbox" value="open" checked><span>Open tabs<small>Windows, tab groups and active tabs</small></span></label>
+    <label><input type="checkbox" value="recent"><span>Recently closed<small>Available tabs and windows</small></span></label>
+    <label><input type="checkbox" value="reading"><span>Reading list<small>Saved links and read status</small></span></label>
+    <label><input type="checkbox" value="top"><span>Top sites<small>Frequently visited pages</small></span></label>
+    <label><input type="checkbox" value="history"><span>Browsing history<small>Latest visits and counts for each URL</small></span></label>
+  </fieldset>
+  <aside>Only HTTP and HTTPS links are copied. URLs and titles can contain private information. Keep the file private and delete it after importing. No cookies, passwords, payments or private windows.</aside>
+  <div id="summary" role="status" aria-live="polite"></div>
+  <div class="actions">
+    <button id="prepare">Review transfer</button>
+    <button id="download" hidden>Save file</button>
+  </div>
+  <footer>In Sable for Windows, open <b>••• → Import browser data → Choose file</b> and select the JSON file. Nothing is uploaded. Your original data stays in this browser.</footer>
+</main>
+</body>
+</html>
