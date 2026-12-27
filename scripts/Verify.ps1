@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $bundle=if($Stage){'target/packaging'}else{'dist'}
 $zipPath=Join-Path $bundle 'Sable-Windows-x64.zip'
-$apkPath='dist/Sable-Android.apk'
+$apkPath=if($Stage){'target/mobile/staged/Sable-Android.apk'}else{'dist/Sable-Android.apk'}
 $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $zipPath).Path)
 try{
   foreach($file in @('Sable.exe','Transfer guide.html','Sable Transfer/manifest.json','WebView2Loader.dll','servo/servoshell.exe','Getting Started.txt','notices/Rust-packages.txt')){
@@ -30,9 +30,24 @@ if($WindowsOnly){
 $java=if ($env:JAVA_HOME) {$env:JAVA_HOME} else {"$env:ProgramFiles/Android/Android Studio/jbr"}
 $sdk=if ($env:ANDROID_HOME) {$env:ANDROID_HOME} else {"$HOME/AppData/Local/Android/Sdk"}
 $bt=(Get-ChildItem -Directory -LiteralPath "$sdk/build-tools" | Where-Object Name -Like '36*' | Sort-Object Name -Descending | Select-Object -First 1).FullName
-$signature=& "$java/bin/java.exe" -jar "$bt/lib/apksigner.jar" verify --verbose $apkPath
+$artifacts = @($zipPath, $apkPath)
+$sidecar = "$apkPath.idsig"
+$hasSidecar = Test-Path -LiteralPath $sidecar -PathType Leaf
+if ($Stage -and !$hasSidecar) {
+    throw 'Missing Android stage. Run scripts/Android.ps1 -Stage or use -WindowsOnly.'
+}
+$verifyArgs = @('verify', '--verbose')
+if ($hasSidecar) {
+    $verifyArgs += @('--v4-signature-file', $sidecar)
+    $artifacts += $sidecar
+}
+$signature=& "$java/bin/java.exe" -jar "$bt/lib/apksigner.jar" @verifyArgs $apkPath
 $signature
-if($LASTEXITCODE -or !($signature -match 'Verified using v2 .*true') -or !($signature -match 'Verified using v3 .*true')){throw 'APK signature verification failed'}
+if ($LASTEXITCODE -or !($signature -match 'Verified using v2 .*true') -or
+    !($signature -match 'Verified using v3 .*true') -or
+    ($hasSidecar -and !($signature -match 'Verified using v4 .*true'))) {
+    throw 'APK signature verification failed'
+}
 $manifest=& "$bt/aapt.exe" dump xmltree $apkPath AndroidManifest.xml
 if($LASTEXITCODE -or ($manifest -match 'Probe|debuggable') -or !($manifest -match 'BrowserActivity')){throw 'APK test leaked or missing browser'}
 $manifest | Select-String 'BrowserActivity|ImportActivity|ScanActivity'
@@ -52,5 +67,5 @@ try {
     }
 } finally { $android.Dispose() }
 $checksums=Join-Path $bundle 'SHA256SUMS.txt'
-Get-FileHash -LiteralPath $zipPath,$apkPath | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } | Set-Content -Encoding ascii -LiteralPath $checksums
+Get-FileHash -LiteralPath $artifacts | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } | Set-Content -Encoding ascii -LiteralPath $checksums
 Get-Content -LiteralPath $checksums
