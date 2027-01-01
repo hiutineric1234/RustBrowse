@@ -1,0 +1,11 @@
+[package]
+name = "sable-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Platform-independent browser policies, shared records and split geometry for Sable"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true

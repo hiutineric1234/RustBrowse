@@ -1,0 +1,31 @@
+{
+  "spaces": [{"id":0,"name":"Personal","color":0}],
+  "group_styles": [{"space":0,"name":"閱讀","color":2,"collapsed":true}],
+  "layouts": {
+    "0": {
+      "Branch": {
+        "axis":"Across","share":5933,
+        "first":{"Branch":{
+          "axis":"Down","share":4132,
+          "first":{"Leaf":{"Tab":1}},
+          "second":{"Leaf":{"Tab":3}}
+        }},
+        "second":{"Branch":{
+          "axis":"Down","share":5000,
+          "first":{"Leaf":{"Tab":0}},
+          "second":{"Leaf":{"Tab":2}}
+        }}
+      }
+    }
+  },
+  "open": [
+    {"space":0,"title":"資料","url":"https://reading.example/a","group":"閱讀","pinned":true},
+    {"space":0,"title":"Notebook","url":"https://reading.example/b","group":"閱讀","engine_choice":"Servo"},
+    {"space":0,"title":"City walks","url":"https://city.example/","group":"Main"},
+    {"space":0,"last_in_space":true,"title":"Materials","url":"https://studio.example/","group":"Main","engine_choice":"Chromium"}
+  ],
+  "active":3,
+  "saved":[
+    {"name":"Notes","tabs":[{"space":0,"title":"資料","url":"https://reading.example/a","group":"閱讀"}],"active":0}
+  ]
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting Web Audio</title>
+<style>
+  :root { color-scheme: dark; background: #0d1722; font: 17px system-ui; }
+  body { margin: 8%; color: #cde8fb; }
+</style>
+<h1>Web Audio</h1>
+<p>Silent test mixer · no media elements</p>
+<output></output>
+<script>
+  // Exercise a game's connection to the actual output without generating sound.
+  const ctx = new AudioContext();
+  const source = ctx.createGain();
+  source.gain.value = 0;
+  let bus;
+  const original = ctx.createWaveShaper.bind(ctx);
+  ctx.createWaveShaper = () => (bus = original());
+  source.connect(ctx.destination);
+  setInterval(() => {
+    const curve = bus?.curve;
+    const percent = curve == null ? 100 : Math.round(curve[2304] * 800);
+    const title = 'Mixer ' + percent + (document.documentElement.dataset.fixture ? ' + extension' : '');
+    if (title !== document.title) {
+      document.querySelector('output').value = percent + '%';
+      document.title = title;
+    }
+  }, 80);
+</script>

@@ -23,3 +23,12 @@ WebView2/
 .vs/
 .idea/
 *.log
+/.install.local.json*
+/.canvas-backups/
+/App/
+/Android/lab-build/
+/Android/evidence/
+/Windows/target/
+/Windows/test-results/
+*.p12
+*.key

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<meta charset="utf-8"><meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Island journal</title>
+<style>
+* {box-sizing:border-box}
+body {background:#0d171f;color:#eef6ff;margin:0;padding:clamp(13px,6vw,32px);font:14px/1.45 "Segoe UI",sans-serif;overflow-wrap:anywhere}
+header{display:flex;align-items:center;gap:7px;color:var(--hi);font-size:10px;font-weight:650;letter-spacing:.13em;text-transform:uppercase}
+header:before {content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+h1 {font-size:clamp(19px,9.4vw,39px);line-height:1.12;letter-spacing:-.035em;margin:10px 0 13px}
+p{color:#bdcbd6;max-width:36em;margin:8px 0 14px;font-size:clamp(13px,4.5vw,17px)}
+svg{display:block;width:100%;height:min(40vh,55vw);border-radius:12px}
+article {padding:12px 0;border-bottom:1px solid #ffffff21;display:flex;gap:8px;align-items:center}
+article b {color:var(--hi);font-size:.95em;min-width:3.2em}
+article + article {display:none}
+section{display:none}
+@media(min-height:370px) and (min-width:275px){article+article{display:flex}section{display:block}p{margin:20px 0 18px}article{font-size:16px}}
+@media(max-height:326px){p{display:none}svg{height:42vh}h1{margin:9px 0 14px}article{padding:10px 0;line-height:1.23;font-size:13px;border:none}}
+@media(max-width:190px),(max-height:236px){body{padding:11px}header{font-size:9px;letter-spacing:.08em}h1{font-size:17px;margin:6px 0 10px}article{display:none}svg{height:min(49vh,87vw);border-radius:8px}}
+html{scrollbar-color:#324a5a #0d171f;scrollbar-width:thin}
+@media(min-width:330px) and (min-height:480px) and (max-height:605px){
+  body{padding:clamp(15px,4vw,26px)}
+  h1{font-size:clamp(28px,8.8vw,38px);margin:8px 0 13px}
+  svg{height:min(38vh,49vw);border-radius:15px}
+  p{font-size:16px;line-height:1.34;margin:14px 0}
+  article{padding:8px 0;font-size:15px}
+}
+</style>
+<header></header><h1></h1><svg viewBox="0 0 400 224" preserveAspectRatio="xMidYMid slice"></svg><p></p><main></main>
+<script>
+const index=Number(location.pathname.slice(-1))-1;
+const records=[
+['#ffb27e','Journal','Golden hour','A short walk from the ferry landing to the last light on the cape.','17:12|Leave the pier','17:38|Reach the lookout','17:54|Watch the sunset'],
+['#87dfd3','Weather','East wind','The headland shelters the path. Take the lower trail for the clearest view over the water.','18°|Clear sky','63%|Humidity','ESE|Wind direction'],
+['#a8c8ff','Water','Tide chart','Two quiet patches between the morning high tide and the return trip.','16:40|Low tide','19:30|Rising tide','22:50|High tide'],
+['#95e2a2','Trail map','Coast path','Follow the contour above the bay, then turn inland at the stone steps.','4.2 km|Coastal loop','85 m|Total ascent','75 min|Walking time'],
+['#dbc1ff','Night sky','Moonrise','Look east after dusk. The crescent will clear the ridge just before the final ferry.','18:26|Above the ridge','19:14|Blue hour ends','24%|Illumination'],
+['#ffd779','Crossing','Ferry times','The last boat leaves from the north side of the island. Allow ten minutes to find the gate.','19:40|Pier 3','20:20|Pier 3','21:30|Last crossing'],
+['#ffa991','Landmark','Harbour light','A sweep of amber reaches across the water from the old lighthouse on the northern point.','1893|First lit','12 sec|Light interval','28 m|Tower height'],
+['#97deff','After dark','Harbour skyline','Look back across the channel as the ferry reaches the city. The upper deck faces west.','21:48|Arrival','4 min|Walk to the tram','22:00|Last stop']
+];
+const [ink,tag,name,desc,...rows]=records[index];document.title=name;
+document.body.style.setProperty('--hi',ink);
+const icon=document.createElement('link');icon.rel='icon';icon.href='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="'+ink+'"/><circle cx="16" cy="16" r="8" fill="#16202c"/></svg>');document.head.append(icon);
+document.querySelector('header').textContent=tag;document.querySelector('h1').textContent=name;document.querySelector('p').textContent=desc;
+const stack=(count,part)=>Array.from({length:count},(_,i)=>part(i)).join('');
+const gradient=(a,b)=>'<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="'+a+'"/><stop offset="1" stop-color="'+b+'"/></linearGradient></defs><rect width="400" height="224" fill="url(#bg)"/>';
+const waves=(yy,col)=>stack(7,i=>'<path fill="none" stroke="'+col+'" stroke-width="1.7" opacity=".5" d="M'+(140+i*13%35)+' '+(yy+8*i)+'h'+(70-i*5)+'m6 0h16"/>');
+const stars=stack(48,i=>'<circle cx="'+((i*179+34)%396)+'" cy="'+(i*i*17%141)+'" r="'+(i%3?1:1.7)+'" fill="#eceaff" opacity="'+(.35+i%5*.12)+'"/>');
+const boat='<path fill="#f4efdf" d="M129 126h148l-23 21H144z"/><path fill="#193243" d="M138 137h128l-13 12H146z"/><path fill="#f5dfac" d="M158 102h86l12 24H152zM181 86h38l8 16h-50z"/><path d="M164 111h79M185 95h30" stroke="#152f42" stroke-dasharray="8 4" stroke-width="7"/><path d="M197 86V63" stroke="#142838" stroke-width="3"/><path fill="#ff7851" d="M198 65l20 7-20 5z"/>';
+const art=[
+gradient('#675592','#ff936a')+'<circle cx="223" cy="99" r="51" fill="#ffe49b"/><path fill="#805169" d="M0 107Q43 54 115 109T268 107Q340 69 400 106V150H0Z"/><rect y="132" width="400" height="100" fill="#bc5b62"/>'+waves(139,'#ffd386')+'<path fill="#332d53" d="M0 86Q22 79 57 120L155 163L0 204ZM400 86L350 128L300 157L400 193Z"/><path fill="#171c33" d="M0 134L67 148L101 172L175 194L257 224H0ZM400 122L342 159L260 191L231 224H400Z"/>',
+gradient('#215563','#112936')+stack(18,i=>'<path d="M-35 '+(35+i*12)+' C130 '+(-37+i*12)+',175 '+(130+i*5)+',255 '+(75+i*6)+' S390 '+(48+i*9)+',440 '+(20+i*10)+'" fill="none" stroke="#9cf9df" stroke-opacity="'+(i===6?1:.32)+'" stroke-width="'+(i===6?4:1.5)+'"/>')+'<circle cx="212" cy="116" r="64" fill="#163844" stroke="#b6e8da" stroke-opacity=".7"/><path fill="#b6f9e5" d="M260 92L203 126L166 135L194 101Z"/><path fill="#488e8d" d="M260 92L207 117L166 135L227 131Z"/><circle cx="212" cy="116" r="4.8" fill="#143034"/>',
+gradient('#1a3456','#121d30')+stack(5,i=>'<path stroke="#a5c7f2" opacity=".16" d="M0 '+(24+i*44)+'H400"/>')+stack(10,i=>'<path stroke="#a5c7f2" opacity=".12" d="M'+(i*47)+' 0V224"/>')+'<path fill="#759cf4" fill-opacity=".25" d="M-2 124Q59 -28 133 93T270 109Q334 -3 402 110V224H0Z"/><path stroke="#b9d9ff" stroke-width="5" fill="none" d="M-2 124Q59 -28 133 93T270 109Q334 -3 402 110"/><path stroke="#fff" d="M202 165V20" stroke-dasharray="5 5"/><circle cx="202" cy="149" r="9.5" fill="#92d6ff" stroke="#13233c" stroke-width="4"/>',
+gradient('#153d3c','#172f30')+stack(15,i=>'<path fill="none" stroke="#5da687" opacity=".5" d="M'+(-100+i*22)+' 230q110 -54 70 -118T'+(-35+i*22)+' -25"/>')+'<path fill="#245774" stroke="#6da9ad" stroke-width="3" d="M327 -8Q281 42 326 75T300 153Q260 166 261 232H420V-8Z"/><path d="M99 168L138 141L149 94L187 113L226 90L257 39L293 67L270 117L216 143L161 167L99 168Z" fill="none" stroke-linejoin="round" stroke="#bdffac" stroke-width="5"/><circle r="9" cx="99" cy="168" fill="#f6cf7b" stroke="#142921" stroke-width="4"/><circle r="8" cx="257" cy="39" fill="#f3ffeb" stroke="#142921" stroke-width="4"/>',
+gradient('#29235a','#9c82c8')+stars+'<path fill="#fff4ce" d="M249 104A50 50 0 1 1 195 32A46 46 0 0 0 249 104Z"/><path fill="#493e75" d="M0 149L43 103L105 136L143 119L251 165L331 121L400 150V230H0Z"/><path fill="#21203f" d="M0 114Q102 180 240 195L312 154L400 132V235H0Z"/><path fill="#15172d" d="M0 186L129 163L210 202L335 172L400 181V225H0Z"/>',
+gradient('#e39552','#fee1a1')+'<circle fill="#ffedbf" cx="291" cy="74" r="34"/><path d="M0 114L85 83L160 124L245 134L338 99L410 131V193H0Z" fill="#a15b43"/><path fill="#245167" d="M0 131Q99 144 208 135T405 128V228H0Z"/>'+boat+waves(154,'#f5c987')
+];
+art.push(gradient('#392f61','#fc8872')+stars+'<path fill="#281f45" d="M0 150L85 121L152 151L212 124L265 150L336 117L400 130V186H0Z"/><path fill="#1f3752" d="M0 151H400V224H0Z"/><path fill="#17192d" d="M0 224L62 195L104 185L163 153H245L295 189L400 221V224Z"/><path fill="#ffeba4" opacity=".48" d="M220 68L400 16V102Z"/><path fill="#ffe9c8" d="M191 73H217L228 160H180Z"/><path fill="#f27461" d="M188 98H220L222 116H186Z M183 138H225L227 153H181Z"/><path fill="#281f45" d="M181 75H227V82H181ZM186 56L204 44L222 56ZM201 42V32H207V42Z"/><path fill="#ffe897" stroke="#2e2346" stroke-width="3" d="M193 57H215V75H193Z"/>',
+gradient('#17365e','#c8879a')+stars+'<circle cx="298" cy="66" r="26" fill="#ffdbb0"/><path fill="#39486a" d="M0 111L48 83L98 125L144 91L220 135L275 107L317 121L400 74V180H0Z"/><rect y="158" width="400" height="66" fill="#152e47"/>'+stack(21,i=>{const y=50+(i*103)%81;return '<rect x="'+i*20+'" y="'+y+'" width="19" height="'+(158-y)+'" fill="'+(i%3?'#121e37':'#223251')+'"/><path stroke="'+(i%4?'#fed99b':'#66dcff')+'" stroke-width="5" stroke-dasharray="2 7" d="M'+(i*20+5)+' '+(y+7)+'V152 M'+(i*20+13)+' '+(y+16)+'V154"/><path stroke="#a5dbff" opacity=".35" stroke-width="7" stroke-dasharray="2 5" d="M'+(i*20+9)+' 163v'+(7+i*53%47)+'"/>'}));
+document.querySelector('svg').innerHTML=art[index];
+for(const r of rows){let [k,v]=r.split('|');const line=document.createElement('article');const key=document.createElement('b');key.textContent=k;line.append(key,v);document.querySelector('main').append(line)}
+</script>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>Local split fixture</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10191e;color:#e7eff0;font:15px system-ui;margin:0;padding:clamp(14px,6vw,38px)}
+header{font-size:11px;letter-spacing:.13em;color:var(--ink);font-weight:650;display:flex;align-items:center;gap:9px}
+header:before{content:"";height:8px;width:8px;background:var(--ink);border-radius:50%}
+h1{font-size:clamp(20px,6.8vw,39px);letter-spacing:-.045em;line-height:1.1;margin:18px 0 12px}
+p{margin:0 auto 22px 0;color:#abb9bd;max-width:40em;line-height:1.45}
+article{background:#ffffff08;border:1px solid #ffffff17;border-radius:12px;padding:12px 15px;margin:8px 0;font-size:14px}
+b{color:var(--ink);margin-right:14px;font-size:12px}
+</style>
+<header></header><h1></h1><p></p>
+<script>
+const pages=[
+["#8fc1ff","Reading list","Weekend reading","Notes from the design library.","A field guide to color","Grids for small screens","Working with type"],
+["#8de2bd","Studio","Project notebook","Today’s open questions and tasks.","Collect references","Review prototypes","Plan the next test"],
+["#faad90","Field notes","City walks","A short itinerary for a Sunday afternoon.","Harbourfront","Botanical garden","Ferry pier"],
+["#ccb1ff","Research","Material studies","Three samples for the next edition.","Recycled paper","Brushed aluminium","Frosted glass"],
+["#f6ce81","Calendar","Team agenda","Upcoming sessions for the design team.","Morning standup","Design review","Team check-in"],
+["#70dcd5","Audio","Sound library","Sounds recorded on the coast.","Open water","Footsteps","Leaves in wind"]
+]
+const [ink,tag,name,description,...rows]=pages[Number(location.pathname.slice(-1))-1];
+document.title=name;
+const icon = document.createElement('link');
+icon.rel = 'icon';
+icon.href = 'data:image/svg+xml,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="'+ink+'"/><path d="M8 9h16M8 16h16M8 23h10" stroke="#0b2025" stroke-width="3"/></svg>');
+document.head.appendChild(icon);
+document.body.style.setProperty("--ink",ink);
+document.querySelector("header").textContent=tag.toUpperCase()+"   /   LOCAL SAMPLE";
+document.querySelector("h1").textContent=name;
+document.querySelector("p").textContent=description;
+rows.forEach((label,i)=>{
+ const el=document.createElement("article"), no=document.createElement("b");
+ no.textContent=String(i+1).padStart(2,"0");
+ el.append(no,label);document.body.append(el);
+});
+</script></html>

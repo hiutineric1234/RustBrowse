@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Canvas input check</title>
+<style>
+    body {margin:0;background:#122132;color:#fcffff;font:18px 'Segoe UI',sans-serif}
+    dialog {box-sizing:border-box;width:86vw;height:76vh;border:1px solid #425670;border-radius:16px;background:#1b3148;color:white}
+    dialog::backdrop {background:#080e1890}
+    main {height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px}
+    button {width:92%;height:42%;border:1px solid #5e889e;border-radius:10px;background:#214660;color:inherit;font:inherit}
+    button:hover {background:#18756a}
+    p {margin:0;color:#94eed5}
+    input {width:80%;height:36px;border:0;border-radius:6px;padding-inline:10px;box-sizing:border-box}
+</style>
+<dialog>
+    <main>
+        <p>Test the selected page</p>
+        <button type="button">Press or drag</button>
+        <input aria-label="Type on the focused page" placeholder="Type here">
+    </main>
+</dialog>
+<script>
+const dialog = document.querySelector('dialog');
+const button = document.querySelector('button');
+const id = location.pathname.split('-').at(-1);
+const mark = kind => fetch('/event-' + id + '-' + kind, {cache:'no-store'}).catch(() => {});
+for (const kind of ['mouseup','mousedown','pointerup']) {
+    document.addEventListener(kind, e => {if(e.isTrusted) mark('doc' + kind)},true);
+}
+for (const kind of ['dragstart','dragend']) {
+    document.addEventListener(kind, event => {if (event.isTrusted) mark(kind)},true);
+}
+let moving = false;
+document.title = 'Control ' + id;
+button.textContent = 'Page ' + id;
+dialog.showModal();
+button.addEventListener('pointerdown', e => {
+    if (!e.isTrusted) return;
+    moving = false;
+    button.setPointerCapture(e.pointerId);
+    mark('down');
+});
+button.addEventListener('pointermove', e => {
+    if (e.buttons && !moving && (e.clientX >= innerWidth || e.clientX < 0)) {
+        mark('outside');
+        moving = true;
+    }
+});
+for (const key of ['pointerup','pointercancel','lostpointercapture','click','wheel','mouseleave']) {
+    button.addEventListener(key, e => {
+        if (e.isTrusted) mark(key);
+    });
+}
+document.addEventListener('keydown', e => {
+    if (e.isTrusted && e.key === 'Escape') mark('escape');
+});
+dialog.addEventListener('close', () => {
+    mark('closed');
+    setTimeout(() => { dialog.showModal(); mark('reopened'); }, 120);
+});
+const field = document.querySelector('input');
+field.addEventListener('input', e => {
+    if (e.isTrusted && field.value === 'draft') mark('typed');
+});
+button.addEventListener('click', e => {
+    if (e.isTrusted && field.value === 'draft') mark('retained');
+});
+document.addEventListener('visibilitychange', () => mark(document.hidden ? 'hidden' : 'visible'));
+// Intentionally block only this local test document. The server releases
+// the request as soon as the host has switched panes, with a timeout guard.
+if (id === '89') button.addEventListener('click', () => {
+    const wait = new XMLHttpRequest();
+    wait.open('GET', '/wait-for-test-release', false);
+    wait.send();
+    mark('resumed');
+}, {once:true});
+mark('ready');
+</script>
+</html>

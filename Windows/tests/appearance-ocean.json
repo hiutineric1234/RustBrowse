@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "style": "ocean",
+  "glass": true,
+  "background": "#08172C",
+  "surface": "#142D48",
+  "accent": "#7DCCFF",
+  "secondary": "#69E5D1",
+  "text": "#F1F8FF",
+  "muted": "#B2C5D9",
+  "border": "#385A77",
+  "glow": "#266CC3",
+  "shade": "#354F96"
+}
